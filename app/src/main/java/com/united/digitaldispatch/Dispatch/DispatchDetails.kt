@@ -885,6 +885,7 @@ class DispatchDetails : AppCompatActivity() {
         viewModel.saveDetail(detail) {
             SyncManager.requestSync(appContext)
 
+
         }
 
         toast(

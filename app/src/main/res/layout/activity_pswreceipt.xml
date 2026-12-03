@@ -140,7 +140,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="ORG :"
+                    android:text="ORG : "
                     android:textColor="#DCB765"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -168,7 +168,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Date :"
+                    android:text="Date : "
                     android:textColor="#DCB765"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -244,7 +244,7 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@android:color/transparent"
-                    android:hint="Search Reference ID"
+                    android:hint="Search Shipment / Truck / RC No"
                     android:inputType="textFilter"
                     android:singleLine="true"
                     android:imeOptions="actionDone"
@@ -298,28 +298,36 @@
              REFERENCE ID LIST
              ===================================================== -->
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rv_header_select"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="14dp"
-            android:layout_weight="1"
-            android:clipToPadding="false"
-            android:paddingTop="4dp"
-            android:paddingBottom="8dp"
-            android:orientation="vertical"
-            app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+            android:layout_marginTop="10dp"
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rv_header_select"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:layoutAnimation="@anim/layout_anim_slide"
+                android:paddingTop="4dp"
+                android:paddingBottom="8dp"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
         <TextView
             android:id="@+id/tvEmpty"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_gravity="center"
             android:gravity="center"
-            android:padding="20dp"
-            android:text="No PSW receipts pending.\nPlease try again later."
-            android:textColor="#5A4630"
+            android:lineSpacingExtra="4dp"
+            android:text="No receipts pending."
+            android:textColor="#85745E"
             android:textSize="14sp"
-            android:visibility="gone" />
+            android:textStyle="bold"
+            android:visibility="gone"/>
+
+        </FrameLayout>
 
     </LinearLayout>
 

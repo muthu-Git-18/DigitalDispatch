@@ -8,6 +8,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputFilter
+import android.text.InputType
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextWatcher
@@ -19,6 +20,8 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.RadioButton
+import com.united.digitaldispatch.sync.SyncEvents
+import com.united.digitaldispatch.utils.CompletionDialog
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.viewModels
@@ -47,6 +50,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.united.digitaldispatch.sync.PswReceiptSignalRService
 
 class PSWReceiptDetails : AppCompatActivity() {
 
@@ -58,12 +62,10 @@ class PSWReceiptDetails : AppCompatActivity() {
         private const val SCAN_DEBOUNCE_MS = 300L
 
         // old PSW rules
-        private const val CASE_NO_LENGTH = 31
+        //private const val CASE_NO_LENGTH = 31
+        private const val CASE_NO_LENGTH = 13
         private const val MAX_WEIGHT = 300.0
 
-        // old screen: weight is prefilled with the marked weight and the box is locked.
-        // set to false if PSW users should type the weight.
-        private const val WEIGHT_LOCKED_TO_MARKED = true
     }
 
     private val COLOR_COUNT_OK = Color.parseColor("#2E7D32")
@@ -99,6 +101,10 @@ class PSWReceiptDetails : AppCompatActivity() {
 
     private var lookupInFlight = false
     private var balesLoading = false
+    private var completionShown = false
+
+    // Prevent starting SignalR more than once for this screen
+    private var liveSyncStarted = false
 
     private var currentBale: PswReceiptDetailEntity? = null
 
@@ -116,7 +122,8 @@ class PSWReceiptDetails : AppCompatActivity() {
             PswReceiptRepository(
                 ApiClient.instance,
                 AppDatabase.getInstance(applicationContext).pswReceiptHeaderDao(),
-                AppDatabase.getInstance(applicationContext).pswReceiptDetailDao()
+                AppDatabase.getInstance(applicationContext).pswReceiptDetailDao(),
+                AppDatabase.getInstance(applicationContext)
             )
         )
     }
@@ -147,8 +154,30 @@ class PSWReceiptDetails : AppCompatActivity() {
         viewModel.downloadBales(shipmentNo)
     }
 
+
+    override fun onStart() {
+        super.onStart()
+
+        SyncManager.setActiveShipment(
+            shipmentNo,
+            SyncManager.SyncModule.PSW_RECEIPT
+        )
+    }
+
+    override fun onStop() {
+        super.onStop()
+
+        SyncManager.setActiveShipment(null)
+    }
+
     override fun onDestroy() {
         scanRunnable?.let { handler.removeCallbacks(it) }
+
+        // Stop the PSW Receipt SignalR service when permanently leaving this screen
+        if (isFinishing && ::shipmentNo.isInitialized) {
+            PswReceiptSignalRService.stop(this, shipmentNo)
+        }
+
         super.onDestroy()
     }
 
@@ -161,10 +190,6 @@ class PSWReceiptDetails : AppCompatActivity() {
             SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date())
 
         findViewById<TextView>(R.id.txt_shipmentNo).text = shipmentNo
-
-        val org = sessionManager.getModuleType().orEmpty()
-        findViewById<TextView>(R.id.txt_title).text =
-            if (org.isNotBlank()) "PSW Receipt ($org)" else "PSW Receipt"
 
         rbTwenty = findViewById(R.id.rb_twentyPercent)
         rbHundred = findViewById(R.id.rb_hundredPercent)
@@ -196,36 +221,43 @@ class PSWReceiptDetails : AppCompatActivity() {
         llWeighted.visibility = View.GONE
         btnSave.visibility = View.GONE
 
-        if (WEIGHT_LOCKED_TO_MARKED) edtWeight.isEnabled = false
-
         edtBale.requestFocus()
     }
 
     private fun setupInputFilters() {
 
-        // case number: capitals + digits only, max 31
+        // PSW case number: uppercase letters and digits only, exactly 31 characters.
         val alnum = InputFilter { source, start, end, _, _, _ ->
             val kept = source.subSequence(start, end).filter { it.isLetterOrDigit() }
             if (kept.length == end - start) null else kept
         }
+
         edtBale.filters = arrayOf(
             InputFilter.AllCaps(),
             alnum,
             InputFilter.LengthFilter(CASE_NO_LENGTH)
         )
 
-        // weight: up to 3 digits + 1 decimal. When locked, the box only shows the marked weight.
-        if (WEIGHT_LOCKED_TO_MARKED) {
-            edtWeight.filters = emptyArray()
-        } else {
-            val decimalFilter = InputFilter { source, start, end, dest, dstart, dend ->
-                val result = dest.substring(0, dstart) +
-                        source.subSequence(start, end) +
-                        dest.substring(dend)
-                if (Regex("^\\d{0,3}(\\.\\d?)?$").matches(result)) null else ""
-            }
-            edtWeight.filters = arrayOf(InputFilter.LengthFilter(5), decimalFilter)
+        // Force the numeric keyboard to display a decimal point.
+        // This is important because the XML inputType may otherwise show
+        // an integer-only keypad.
+        edtWeight.inputType =
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+
+        // Same decimal rule as the normal Receipt screen:
+        // up to 3 digits before the decimal and 1 digit after it.
+        val decimalFilter = InputFilter { source, start, end, dest, dstart, dend ->
+            val result = dest.substring(0, dstart) +
+                    source.subSequence(start, end) +
+                    dest.substring(dend)
+
+            if (Regex("^\\d{0,3}(\\.\\d?)?$").matches(result)) null else ""
         }
+
+        edtWeight.filters = arrayOf(
+            InputFilter.LengthFilter(5),
+            decimalFilter
+        )
     }
 
     private fun setupListeners() {
@@ -240,14 +272,33 @@ class PSWReceiptDetails : AppCompatActivity() {
 
         chkWeight.setOnCheckedChangeListener { _, checked ->
 
-            val visibility = if (checked) View.VISIBLE else View.GONE
+            // Same checkbox flow as normal Receipt:
+            // checked = manual weighing; unchecked = use marked weight.
+            if (weighType == WEIGH_100) {
+                // 100% mode is compulsory and cannot be unchecked.
+                if (!checked) chkWeight.isChecked = true
+                return@setOnCheckedChangeListener
+            }
 
-            llWeight.visibility = visibility
-            btnSave.visibility = visibility
+            if (weighType == WEIGH_20) {
 
-            if (!checked) {
-                edtWeight.setText("")
-                currWt = 0.0
+                // In 20% mode, do not let the user skip weighing when this
+                // bale is required to reach the shipment's minimum target.
+                if (!checked && currentBale != null && mustWeighThisBale()) {
+                    chkWeight.isChecked = true
+                    showError("Please Complete Weighment Bale")
+                    return@setOnCheckedChangeListener
+                }
+
+                val visibility = if (checked) View.VISIBLE else View.GONE
+                llWeight.visibility = visibility
+                btnSave.visibility = visibility
+                edtWeight.isEnabled = checked
+
+                if (!checked) {
+                    edtWeight.setText("")
+                    currWt = markedWt
+                }
             }
         }
 
@@ -264,10 +315,13 @@ class PSWReceiptDetails : AppCompatActivity() {
         }
 
         btnView.setOnClickListener {
-           /* startActivity(
+            startActivity(
                 Intent(this, PSWReceiptView::class.java)
-                    .putExtra(PSWReceiptView.EXTRA_SHIPMENT_NO, shipmentNo)
-            )*/
+                    .putExtra(
+                        PSWReceiptView.EXTRA_SHIPMENT_NO,
+                        shipmentNo
+                    )
+            )
         }
 
         btnSummary.setOnClickListener {
@@ -366,6 +420,29 @@ class PSWReceiptDetails : AppCompatActivity() {
         }
     }
 
+    /**
+     * Return sync: pull existing server changes once,
+     * then listen for live PSW Receipt changes.
+     */
+
+    private fun startPswReceiptLiveSync() {
+
+        if (liveSyncStarted || shipmentNo.isBlank()) return
+
+        liveSyncStarted = true
+
+        android.util.Log.d(
+            "PswReceiptSignalR",
+            "Starting live sync for shipment: $shipmentNo"
+        )
+
+        PswReceiptSignalRService.start(
+            applicationContext,
+            shipmentNo
+        )
+    }
+
+
     private fun observe() {
 
         lifecycleScope.launch {
@@ -377,29 +454,52 @@ class PSWReceiptDetails : AppCompatActivity() {
                 launch { viewModel.pendingBales.collect { pendingBales = it; refreshCounts() } }
                 launch { viewModel.events.collect { handleEvent(it) } }
 
+                // PSW Receipt completed on another device (SignalR)
+                launch {
+                    SyncEvents.pswReceiptShipmentCompleted.collect { completed ->
+                        if (completed.trim() == shipmentNo.trim()) {
+                            showCompletedElsewhere()
+                        }
+                    }
+                }
+
                 launch {
                     viewModel.baleSyncState.collect { state ->
 
                         when (state) {
 
-                            is PswReceiptSyncState.Loading -> balesLoading = true
+                            is PswReceiptSyncState.Loading -> {
+                                balesLoading = true
+                            }
 
                             is PswReceiptSyncState.Success -> {
                                 balesLoading = false
+
                                 viewModel.resolveSavedWeighType()
+
+                                // Same as normal Receipt
+                                startPswReceiptLiveSync()
                             }
 
                             is PswReceiptSyncState.Error -> {
                                 balesLoading = false
 
                                 if (totalBales == 0) {
-                                    showError("Unable to load PSW bales: ${state.message}")
+
+                                    showError(
+                                        "Unable to load PSW bales: ${state.message}"
+                                    )
+
                                 } else {
+
                                     Toast.makeText(
                                         this@PSWReceiptDetails,
                                         "Showing saved PSW bales (offline)",
                                         Toast.LENGTH_SHORT
                                     ).show()
+
+                                    // Same as normal Receipt offline fallback
+                                    startPswReceiptLiveSync()
                                 }
                             }
 
@@ -434,6 +534,21 @@ class PSWReceiptDetails : AppCompatActivity() {
         txtWeighted.text = "$weighedBales / ${weightTarget(totalBales)}"
     }
 
+    private fun showCompletedElsewhere() {
+        if (completionShown || isFinishing) return
+
+        completionShown = true
+
+        CompletionDialog(
+            activity = this,
+            title = "PSW Receipt Completed",
+            message = "This PSW Receipt was completed on another device.",
+            detail = shipmentNo
+        ) {
+            finish()
+        }.show()
+    }
+
     // 20 % of the bales (min 1 when 5 bales or fewer) -- same as the old screen
     private fun weightTarget(total: Int): Int =
         if (total > 5) Math.round(total / 100.0 * 20).toInt() else 1
@@ -455,7 +570,9 @@ class PSWReceiptDetails : AppCompatActivity() {
                 onBaleFound(event.bale)
             }
 
-            is PswReceiptDetailEvent.Saved -> onSaved(event.isFirstBale)
+            is PswReceiptDetailEvent.Saved -> {
+                onSaved(event.isFirstBale)
+            }
 
             is PswReceiptDetailEvent.InitialWeighType -> applyWeighType(event.type, true)
 
@@ -479,16 +596,40 @@ class PSWReceiptDetails : AppCompatActivity() {
 
         weighType = type
 
-        if (type == WEIGH_20) {
-            chkWeight.visibility = View.VISIBLE      // old: shown only for 20 %
-            chkWeight.isChecked = false
-            chkWeight.isEnabled = true
-            llWeighted.visibility = View.VISIBLE
-        } else {
-            chkWeight.visibility = View.GONE         // old: hidden for 100 %
-            chkWeight.isChecked = true
-            chkWeight.isEnabled = false
-            llWeighted.visibility = View.GONE
+        when (type) {
+
+            WEIGH_20 -> {
+                // Same as Receipt: optional manual weighing.
+                chkWeight.visibility = View.VISIBLE
+                chkWeight.isEnabled = true
+                chkWeight.isChecked = false
+
+                edtWeight.isEnabled = true
+                edtWeight.setText("")
+                currWt = markedWt
+
+                llWeight.visibility = View.GONE
+                btnSave.visibility = View.GONE
+                llWeighted.visibility = View.VISIBLE
+            }
+
+            WEIGH_100 -> {
+                // Same as Receipt: weighing is compulsory; use marked weight.
+                chkWeight.visibility = View.VISIBLE
+                chkWeight.isChecked = true
+                chkWeight.isEnabled = false
+
+                // Like normal Receipt: checkbox is locked ON, but weight remains editable.
+                edtWeight.isEnabled = true
+                llWeight.visibility = View.VISIBLE
+                btnSave.visibility = View.VISIBLE
+                llWeighted.visibility = View.GONE
+
+                if (markedWt > 0) {
+                    edtWeight.setText(fmt(markedWt))
+                    currWt = markedWt
+                }
+            }
         }
     }
 
@@ -548,7 +689,10 @@ class PSWReceiptDetails : AppCompatActivity() {
 
         // old behaviour: no update flow, just tell the user and stop
         if (bale.status == PswReceiptDetailEntity.STATUS_RECEIVED) {
-            showDialog("This Case number already scanned") { clearFields() }
+            showDialog(
+                message = "This Case number already scanned",
+                onPositive = { clearFields() }
+            )
             return
         }
 
@@ -572,17 +716,37 @@ class PSWReceiptDetails : AppCompatActivity() {
 
         txtMarked.text = fmt(bale.markedWt)
         txtGrade.text = bale.grade.orEmpty()
-        // old screen showed the TO sub-inventory code
-        txtSubCode.text = bale.toSubinventoryCode ?: bale.fromSubinventoryCode.orEmpty()
+        txtSubCode.text =
+            bale.toSubinventoryCode ?: bale.fromSubinventoryCode.orEmpty()
 
-        // old screen: weight is prefilled with the marked weight and locked
-        if (WEIGHT_LOCKED_TO_MARKED) {
-            edtWeight.setText(fmt(bale.markedWt))
-            edtWeight.isEnabled = false
+        when (weighType) {
+            WEIGH_100 -> {
+                chkWeight.isChecked = true
+                chkWeight.isEnabled = false
+                // Pre-fill marked weight, but allow the user to edit it (same as Receipt).
+                edtWeight.setText(fmt(bale.markedWt))
+                edtWeight.isEnabled = true
+                llWeight.visibility = View.VISIBLE
+                btnSave.visibility = View.VISIBLE
+                llWeighted.visibility = View.GONE
+                currWt = markedWt
+            }
+
+            WEIGH_20 -> {
+                edtWeight.isEnabled = chkWeight.isChecked
+                if (chkWeight.isChecked) {
+                    llWeight.visibility = View.VISIBLE
+                    btnSave.visibility = View.VISIBLE
+                } else {
+                    edtWeight.setText("")
+                    llWeight.visibility = View.GONE
+                    btnSave.visibility = View.GONE
+                }
+                currWt = markedWt
+            }
         }
 
         edtBale.isEnabled = false
-        if (!WEIGHT_LOCKED_TO_MARKED) edtWeight.requestFocus()
     }
 
     // remaining bales can only just reach the 20 % target -> this one has to be weighed
@@ -605,69 +769,91 @@ class PSWReceiptDetails : AppCompatActivity() {
 
     private fun onSaveClicked() {
 
-        var weightText = edtWeight.text.toString()
+        var weightText = edtWeight.text.toString().trim()
 
-        if (chkWeight.isChecked) {
-            if (WEIGHT_LOCKED_TO_MARKED) {
-                currWt = markedWt
-            } else if (weightText.isNotEmpty()) {
-                if (weightText == ".") {
-                    edtWeight.error = "Please Enter valid Weight"
-                    edtWeight.requestFocus()
-                    return
+        when (weighType) {
+            WEIGH_100, WEIGH_20 -> {
+                // In both modes, a checked box means use the editable weight field.
+                // In 100% mode the checkbox stays checked/disabled, just like Receipt.
+                if (chkWeight.isChecked) {
+                    if (weightText == ".") {
+                        edtWeight.error = "Please Enter valid Weight"
+                        edtWeight.requestFocus()
+                        return
+                    }
+
+                    if (Regex("^\\.\\d+$").matches(weightText)) {
+                        weightText = "0$weightText"
+                    } else if (Regex("^\\d+\\.$").matches(weightText)) {
+                        weightText += "0"
+                    }
+
+                    if (weightText.isNotEmpty()) {
+                        edtWeight.setText(weightText)
+                        currWt = weightText.toDoubleOrNull() ?: 0.0
+                    } else {
+                        currWt = 0.0
+                    }
+                } else {
+                    // Unchecked 20% mode means use marked weight without manual weighing.
+                    currWt = markedWt
                 }
-                if (Regex("^\\.\\d+$").matches(weightText)) weightText = "0$weightText"
-                else if (Regex("^\\d+\\.$").matches(weightText)) weightText += "0"
-                edtWeight.setText(weightText)
-                currWt = weightText.toDoubleOrNull() ?: 0.0
             }
-        } else {
-            currWt = markedWt
+
+            else -> {
+                showError("Please Select Any Weighment Type")
+                return
+            }
         }
 
         when {
 
-            edtBale.text.toString().isEmpty() ->
+            edtBale.text.toString().trim().isEmpty() -> {
                 edtBale.error = "Enter The Case Number"
+                edtBale.requestFocus()
+            }
 
-            chkWeight.isChecked && weightText.isEmpty() ->
+            currentBale == null ||
+                    txtMarked.text.isNullOrEmpty() ||
+                    txtGrade.text.isNullOrEmpty() -> {
+                Toast.makeText(this, "Data is Loading", Toast.LENGTH_SHORT).show()
+            }
+
+            chkWeight.isChecked && weightText.isEmpty() -> {
                 edtWeight.error = "Enter The Weight"
+                edtWeight.requestFocus()
+            }
 
             chkWeight.isChecked && currWt > MAX_WEIGHT -> {
                 edtWeight.error = "Weight Allows Only Below 300"
                 edtWeight.requestFocus()
-                if (!WEIGHT_LOCKED_TO_MARKED) edtWeight.setText("")
+                if (weighType == WEIGH_20) edtWeight.setText("")
             }
 
             chkWeight.isChecked && currWt <= 0 -> {
                 edtWeight.error = "0 Value Not Allowed In Weight"
                 edtWeight.requestFocus()
-                if (!WEIGHT_LOCKED_TO_MARKED) edtWeight.setText("")
+                if (weighType == WEIGH_20) edtWeight.setText("")
             }
 
-            mustWeighThisBale() ->
+            mustWeighThisBale() -> {
                 showError("Please Complete Weighment Bale")
+            }
 
-            !rbTwenty.isChecked && !rbHundred.isChecked ->
-                showError("Please Select Any Weighment Type")
-
-            currentBale == null || txtMarked.text.isNullOrEmpty() || txtGrade.text.isNullOrEmpty() ->
-                Toast.makeText(this, "Data is Loading", Toast.LENGTH_SHORT).show()
-
-            chkWeight.isChecked && currWt > markedWt ->
-                showError("Weight should not exist from marked weight")
+            chkWeight.isChecked && currWt > markedWt -> {
+                showError("Weight should not exceed marked weight")
+            }
 
             else -> {
-
                 val weightLoss = currWt * 1.5 / 100
                 val minimumWeight = markedWt - weightLoss
 
                 if (chkWeight.isChecked && currWt < minimumWeight) {
 
-                    // old rule: only a supervisor (rights "A") may accept a weight loss
+                    // Only users with rights "A" can approve excess weight loss.
                     if (sessionManager.getUserRights() == "A") {
                         showDialog(
-                            "Weight loss is more than 1.5%, Do you want accept the weightloss?",
+                            message = "Weight loss is more than 1.5%, Do you want accept the weightloss?",
                             positive = "Yes",
                             negative = "No",
                             onPositive = { saveBale() }
@@ -749,6 +935,39 @@ class PSWReceiptDetails : AppCompatActivity() {
         edtBale.isEnabled = true
         btnSave.text = "Save"
 
+        // Restore the correct controls for the currently selected mode.
+        when (weighType) {
+            WEIGH_20 -> {
+                chkWeight.visibility = View.VISIBLE
+                chkWeight.isEnabled = true
+                chkWeight.isChecked = false
+                edtWeight.isEnabled = true
+                llWeight.visibility = View.GONE
+                btnSave.visibility = View.GONE
+                llWeighted.visibility = View.VISIBLE
+            }
+
+            WEIGH_100 -> {
+                chkWeight.visibility = View.VISIBLE
+                chkWeight.isEnabled = false
+                chkWeight.isChecked = true
+                edtWeight.isEnabled = true
+                llWeight.visibility = View.VISIBLE
+                btnSave.visibility = View.VISIBLE
+                llWeighted.visibility = View.GONE
+            }
+
+            else -> {
+                chkWeight.visibility = View.GONE
+                chkWeight.isEnabled = true
+                chkWeight.isChecked = false
+                edtWeight.isEnabled = true
+                llWeight.visibility = View.GONE
+                btnSave.visibility = View.GONE
+                llWeighted.visibility = View.GONE
+            }
+        }
+
         edtBale.requestFocus()
     }
 
@@ -785,15 +1004,18 @@ class PSWReceiptDetails : AppCompatActivity() {
     private fun showError(message: String) = showDialog(message)
 
     private fun openForcedWeighDialog() {
-        showDialog("Please Complete Weighment Bale") {
-            btnSave.text = "Save"
-            chkWeight.isChecked = true
-            chkWeight.isEnabled = true
-            if (!WEIGHT_LOCKED_TO_MARKED) {
+        showDialog(
+            message = "Please Complete Weighment Bale",
+            onPositive = {
+                chkWeight.isChecked = true
+                chkWeight.isEnabled = true
+                edtWeight.isEnabled = true
+                llWeight.visibility = View.VISIBLE
+                btnSave.visibility = View.VISIBLE
                 edtWeight.setText("")
                 edtWeight.requestFocus()
             }
-        }
+        )
     }
 
     private fun fmt(value: Double): String =

@@ -3,6 +3,7 @@ package com.united.digitaldispatch.Apiservice.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.united.digitaldispatch.Apiservice.repository.PswReceiptRepository
+import com.united.digitaldispatch.PSWReceipt.models.PSWReceiptCompleteData
 import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -11,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -34,6 +37,17 @@ sealed class PswReceiptDetailEvent {
     data class Error(val message: String) : PswReceiptDetailEvent()
 }
 
+sealed class PswReceiptCompleteState {
+    data object Idle : PswReceiptCompleteState()
+    data object Loading : PswReceiptCompleteState()
+    data class Success(
+        val data: PSWReceiptCompleteData
+    ) : PswReceiptCompleteState()
+    data class Error(
+        val message: String
+    ) : PswReceiptCompleteState()
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class PswReceiptViewModel(
     private val repository: PswReceiptRepository
@@ -53,6 +67,66 @@ class PswReceiptViewModel(
 
     val syncState: StateFlow<PswReceiptSyncState> =
         _syncState.asStateFlow()
+
+    private val _details =
+        MutableStateFlow<List<PswReceiptDetailEntity>>(emptyList())
+
+    val details: StateFlow<List<PswReceiptDetailEntity>> =
+        _details.asStateFlow()
+
+    private var detailsJob: Job? = null
+
+
+// =====================================================
+// COMPLETE PSW RECEIPT
+// =====================================================
+
+    private val _completeState =
+        MutableStateFlow<PswReceiptCompleteState>(
+            PswReceiptCompleteState.Idle
+        )
+
+    val completeState: StateFlow<PswReceiptCompleteState> =
+        _completeState.asStateFlow()
+
+    fun completePswReceipt(shipmentNo: String) {
+
+        if (_completeState.value is PswReceiptCompleteState.Loading) {
+            return
+        }
+
+        viewModelScope.launch {
+
+            _completeState.value = PswReceiptCompleteState.Loading
+
+            val result = repository.completePswReceipt(shipmentNo)
+
+            _completeState.value = result.fold(
+                onSuccess = {
+                    PswReceiptCompleteState.Success(it)
+                },
+                onFailure = {
+                    PswReceiptCompleteState.Error(
+                        it.message ?: "Complete PSW Receipt failed"
+                    )
+                }
+            )
+        }
+    }
+
+    fun resetCompleteState() {
+        _completeState.value = PswReceiptCompleteState.Idle
+    }
+
+    fun loadDetails(shipmentNo: String) {
+        detailsJob?.cancel()
+
+        detailsJob = viewModelScope.launch {
+            repository.observePswReceiptDetails(shipmentNo).collect {
+                _details.value = it
+            }
+        }
+    }
 
     fun syncPswReceiptHeaders(orgCode: String) {
         if (_syncState.value is PswReceiptSyncState.Loading) return
@@ -193,6 +267,7 @@ class PswReceiptViewModel(
                 _events.send(
                     PswReceiptDetailEvent.Saved(first)
                 )
+
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -204,7 +279,6 @@ class PswReceiptViewModel(
             }
         }
     }
-
     fun refreshWeighTypeFromServer(
         orgCode: String,
         chosenType: String

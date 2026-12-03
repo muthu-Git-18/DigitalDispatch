@@ -57,5 +57,6 @@ interface PswDispatchDetailDao {
 
     @Query("DELETE FROM psw_dispatch_detail WHERE baleNumber = :bale")
     fun deleteByBaleNumber(bale: String)
+
 }
 

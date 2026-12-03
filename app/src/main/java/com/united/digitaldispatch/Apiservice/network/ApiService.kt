@@ -9,6 +9,8 @@ import com.united.digitaldispatch.Dispatch.models.DispatchUploadRequest
 import com.united.digitaldispatch.Dispatch.models.DispatchUploadResponse
 import com.united.digitaldispatch.Login.models.ItemMasterResponse
 import com.united.digitaldispatch.Login.models.MasterDataResponse
+import com.united.digitaldispatch.PSWReceipt.models.PSWReceiptCompleteRequest
+import com.united.digitaldispatch.PSWReceipt.models.PSWReceiptCompleteResponse
 import com.united.digitaldispatch.Login.models.StockResponse
 import com.united.digitaldispatch.Login.models.TruckMasterResponse
 import com.united.digitaldispatch.PSWDispatch.models.CreatePSWDispatchHeaderRequest
@@ -20,6 +22,8 @@ import com.united.digitaldispatch.Receipt.models.ReceiptUploadRequest
 import com.united.digitaldispatch.Receipt.models.ReceiptUploadResponse
 import com.united.digitaldispatch.PSWReceipt.models.PswReceiptHeaderListResponse
 import com.united.digitaldispatch.PSWReceipt.models.PswReceiptBaleListResponse
+import com.united.digitaldispatch.PSWReceipt.models.PswReceiptUploadRequest
+import com.united.digitaldispatch.PSWReceipt.models.PswReceiptUploadResponse
 import com.united.digitaldispatch.Receipt.models.ReceiptCompleteRequest
 import com.united.digitaldispatch.Receipt.models.ReceiptCompleteResponse
 import okhttp3.ResponseBody
@@ -30,7 +34,6 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
-import retrofit2.http.Url
 
 interface ApiService {
 
@@ -138,20 +141,26 @@ interface ApiService {
         @Query("recOrgnCode") recOrgnCode: String
     ): Response<ReceiptHeaderListResponse>
 
-
     @GET("Receipt/receipt-bales")
     suspend fun getReceiptBales(
         @Query("shipmentNo") shipmentNo: String      // Retrofit encodes 2025/P27/... to %2F for you
     ): Response<ReceiptBaleListResponse>
 
     @POST("Receipt/Insert_ReceiptBales")
-    suspend fun uploadReceiptBales(@Body request: ReceiptUploadRequest): Response<ReceiptUploadResponse>
+    suspend fun uploadReceiptBales(
+        @Body request: ReceiptUploadRequest
+    ): Response<ReceiptUploadResponse>
 
     @GET("Receipt/sync-receipt-changes")
     suspend fun getReceiptChanges(
         @Query("shipmentNo") shipmentNo: String,
         @Query("fromChangeId") fromChangeId: Long
     ): Response<ResponseBody>
+
+    @POST("Receipt/complete-receipt")
+    suspend fun completeReceipt(
+        @Body request: ReceiptCompleteRequest
+    ): Response<ReceiptCompleteResponse>
 
 //////////////////////////////// Receipt Over ---- PSW Receipt Starts Here /////////////////////////
 
@@ -166,10 +175,20 @@ interface ApiService {
         @Query("shipmentNo") shipmentNo: String
     ): Response<PswReceiptBaleListResponse>
 
+    @POST("PSW_Receipt/Insert_PSW_ReceiptBales")
+    suspend fun uploadPswReceiptBales(
+        @Body request: PswReceiptUploadRequest
+    ): Response<PswReceiptUploadResponse>
 
-    @POST("Receipt/complete-receipt")
-    suspend fun completeReceipt(
-        @Body request: ReceiptCompleteRequest
-    ): Response<ReceiptCompleteResponse>
+    @GET("PSW_Receipt/sync-PSW_receipt-changes")
+    suspend fun getPswReceiptChanges(
+        @Query("shipmentNo") shipmentNo: String,
+        @Query("fromChangeId") fromChangeId: Long
+    ): Response<ResponseBody>
+
+    @POST("PSW_Receipt/complete-PSW-receipt")
+    suspend fun completePSWReceipt(
+        @Body request: PSWReceiptCompleteRequest
+    ): Response<PSWReceiptCompleteResponse>
 
 }

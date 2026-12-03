@@ -198,7 +198,13 @@
         android:layout_marginEnd="20dp"
         android:background="@drawable/dashboard_card_background"
         android:clipChildren="true"
+        android:clipToOutline="true"
+        android:clipToPadding="true"
         android:elevation="8dp"
+        android:paddingStart="1dp"
+        android:paddingTop="1dp"
+        android:paddingEnd="1dp"
+        android:paddingBottom="3dp"
         android:orientation="vertical"
         app:layout_constraintBottom_toTopOf="@id/statsRow"
         app:layout_constraintEnd_toEndOf="parent"
@@ -211,73 +217,81 @@
             android:layout_height="wrap_content"
             android:background="#2E353A"
             android:orientation="horizontal"
+            android:paddingStart="14dp"
             android:paddingTop="10dp"
+            android:paddingEnd="14dp"
             android:paddingBottom="10dp">
-
-            <TextView
-                android:layout_width="50dp"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="Sl No"
-                android:textColor="#DCB765"
-                android:textSize="12sp"
-                android:textStyle="bold" />
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:gravity="center"
-                android:text="Bale Number"
+                android:text="Receipt Items"
                 android:textColor="#DCB765"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="100dp"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="Status"
-                android:textColor="#DCB765"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:layout_width="70dp"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="Rcv Wt"
-                android:textColor="#DCB765"
-                android:textSize="12sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
         <!-- List + empty message share the remaining space -->
+
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1">
+            android:layout_weight="1"
+            android:clipChildren="true"
+            android:clipToPadding="true">
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rv_item"
+            <HorizontalScrollView
+                android:id="@+id/hsv_table"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:orientation="vertical"
-                android:paddingBottom="4dp"
-                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+                android:clipChildren="true"
+                android:clipToPadding="true"
+                android:fillViewport="false"
+                android:scrollbars="horizontal">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical">
+
+                    <!-- Receipt column header -->
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rv_header"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:overScrollMode="never"
+                        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+
+                    <!-- Receipt data rows -->
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rv_item"
+                        android:layout_width="wrap_content"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:clipToPadding="false"
+                        android:overScrollMode="never"
+                        android:paddingBottom="4dp"
+                        android:scrollbars="vertical"
+                        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+
+                </LinearLayout>
+            </HorizontalScrollView>
 
             <TextView
                 android:id="@+id/txt_no_data"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="center"
+                android:layout_marginTop="40dp"
                 android:text="No Data Found"
                 android:textColor="#85745E"
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
+
         </FrameLayout>
+
     </LinearLayout>
 
     <!-- STATS ROW: RECEIVED COUNT / TOTAL BALES (no top constraint to cardTable) -->

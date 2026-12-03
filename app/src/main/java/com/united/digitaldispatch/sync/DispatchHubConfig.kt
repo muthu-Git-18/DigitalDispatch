@@ -103,3 +103,33 @@ object ReceiptCompleteHubConfig {
 
     val enabled: Boolean get() = HUB_URL.isNotBlank()
 }
+
+
+object PswReceiptHubConfig {
+
+    val HUB_URL: String = "$HUB_BASE_URL/pswReceiptHub"
+
+    // Server → Android: receipt bale updated
+    const val EVENT_CHANGED = "PSW_ReceiptUpdated"
+
+    // Android → Server
+    const val METHOD_JOIN = "JoinShipmentGroup"
+    const val METHOD_LEAVE = "LeaveShipmentGroup"
+
+    val enabled: Boolean
+        get() = HUB_URL.isNotBlank()
+}
+
+
+object PSWReceiptCompleteHubConfig {
+
+    val HUB_URL: String = "$HUB_BASE_URL/pswReceiptCompleteHub"   // TODO confirm hub path with backend
+
+    /** server -> app: a receipt was completed (object with ShipmentNo) */
+    const val EVENT_COMPLETED = "PSW_ReceiptCompleted"             // TODO confirm event name with backend
+
+    const val METHOD_JOIN = "JoinShipmentGroup"                // TODO confirm
+    const val METHOD_LEAVE = "LeaveShipmentGroup"              // TODO confirm
+
+    val enabled: Boolean get() = HUB_URL.isNotBlank()
+}

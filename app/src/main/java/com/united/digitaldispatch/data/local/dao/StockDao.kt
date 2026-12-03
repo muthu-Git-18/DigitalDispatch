@@ -15,20 +15,20 @@ interface StockDao {
     @Query("DELETE FROM stock_table")
     fun deleteAll()
 
-    @Query("SELECT COUNT(*) FROM stock_table")
+    @Query("SELECT COUNT(*) FROM stock_table where procesS_STATUS='N' and status='Y'")
     fun count(): Int
 
-    @Query("SELECT * FROM stock_table")
+    @Query("SELECT * FROM stock_table where procesS_STATUS='N' and status='Y'")
     fun getAll(): List<StockEntity>
 
-    @Query("SELECT * FROM stock_table WHERE gpiL_BALE_NUMBER = :baleNo LIMIT 1")
+    @Query("select * from stock_table where gpiL_BALE_NUMBER = :baleNo LIMIT 1")
     fun getByBaleNumber(baleNo: String): StockEntity?
 
 
     @Query("""
     SELECT DISTINCT TRIM(crop)
     FROM stock_table
-    WHERE crop IS NOT NULL
+    WHERE procesS_STATUS='N' and status='Y' and crop IS NOT NULL
       AND TRIM(crop) != ''
     ORDER BY TRIM(crop)
 """)
@@ -37,7 +37,7 @@ interface StockDao {
     @Query("""
     SELECT DISTINCT TRIM(variety)
     FROM stock_table
-    WHERE variety IS NOT NULL
+    WHERE procesS_STATUS='N' and status='Y' and  variety IS NOT NULL
       AND TRIM(variety) != ''
       AND (:crop IS NULL OR TRIM(crop) = :crop)
     ORDER BY TRIM(variety)
@@ -47,7 +47,7 @@ interface StockDao {
     @Query("""
     SELECT *
     FROM stock_table
-    WHERE (:crop IS NULL OR TRIM(crop) = :crop)
+    WHERE procesS_STATUS='N' and status='Y' and  (:crop IS NULL OR TRIM(crop) = :crop)
       AND (:variety IS NULL OR TRIM(variety) = :variety)
     ORDER BY sno
 """)
@@ -55,6 +55,14 @@ interface StockDao {
         crop: String?,
         variety: String?
     ): List<StockEntity>
+
+    @Query("""
+    UPDATE stock_table
+    SET procesS_STATUS = 'Y',
+        status = 'INT'
+    WHERE gpiL_BALE_NUMBER = :baleNo
+""")
+    suspend fun updateBaleStatus(baleNo: String): Int
 
 }
 

@@ -23,6 +23,12 @@ interface PswReceiptHeaderDao {
         shipmentNo: String
     ): PswReceiptHeaderEntity?
 
+    @Query("""
+    DELETE FROM psw_receipt_headers
+    WHERE shipmentNo = :shipmentNo
+""")
+    suspend fun deleteByShipmentNo(shipmentNo: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(items: List<PswReceiptHeaderEntity>)
 
