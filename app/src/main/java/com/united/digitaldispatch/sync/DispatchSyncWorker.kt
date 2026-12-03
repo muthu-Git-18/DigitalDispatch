@@ -11,6 +11,7 @@ import com.united.digitaldispatch.Dispatch.models.UploadSummary
 import com.united.digitaldispatch.data.local.AppDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.united.digitaldispatch.Apiservice.repository.PswReceiptRepository
 
 /**
  * Uploads the Dispatch, PSW Dispatch and Receipt bales that are still PENDING / FAILED.
@@ -27,12 +28,18 @@ class DispatchSyncWorker(
         val db = AppDatabase.getInstance(ctx)
         val master = MasterDataRepository(ApiClient.instance, db)
         val receipt = ReceiptRepository(ApiClient.instance, db)
+        val pswReceipt = PswReceiptRepository(
+            api = ApiClient.instance,
+            dao = db.pswReceiptHeaderDao(),
+            detailDao = db.pswReceiptDetailDao(),
+            db = db
+        )
 
-        // add PSW Receipt / GTD here later, one line each
         val uploaders: List<suspend () -> kotlin.Result<UploadSummary>> = listOf(
             { master.uploadPendingDispatchDetails() },
             { master.uploadPendingPswDetails() },
-            { receipt.uploadPendingReceiptDetails() }
+            { receipt.uploadPendingReceiptDetails() },
+            { pswReceipt.uploadPendingPswReceiptDetails() }
         )
 
         var uploaded = 0

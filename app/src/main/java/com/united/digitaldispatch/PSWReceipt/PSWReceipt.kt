@@ -65,7 +65,8 @@ class PswReceipt : AppCompatActivity() {
                 dao = AppDatabase.getInstance(applicationContext)
                     .pswReceiptHeaderDao(),
                 detailDao = AppDatabase.getInstance(applicationContext)
-                    .pswReceiptDetailDao()
+                    .pswReceiptDetailDao(),
+                db = AppDatabase.getInstance(applicationContext)
             )
         )
     }

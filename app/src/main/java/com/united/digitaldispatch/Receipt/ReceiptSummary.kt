@@ -21,6 +21,7 @@ import com.united.digitaldispatch.Apiservice.viewmodel.ReceiptViewModelFactory
 import com.united.digitaldispatch.R
 import com.united.digitaldispatch.Receipt.Adaptor.ReceiptSummaryAdapter
 import com.united.digitaldispatch.Receipt.Adaptor.ReceiptSummaryCalc
+import com.united.digitaldispatch.Receipt.Adaptor.ReceiptSummaryHeaderAdapter
 import com.united.digitaldispatch.data.local.AppDatabase
 import com.united.digitaldispatch.data.local.entity.ReceiptDetailEntity
 import com.united.digitaldispatch.sync.SyncEvents
@@ -52,6 +53,9 @@ class ReceiptSummary : AppCompatActivity() {
     private lateinit var txtComplete: TextView
     private lateinit var rvItem: RecyclerView
 
+    private lateinit var rvHeader: RecyclerView
+    private val headerAdapter = ReceiptSummaryHeaderAdapter()
+
     private val adapter = ReceiptSummaryAdapter()
 
     private var shipmentNo = ""
@@ -70,7 +74,7 @@ class ReceiptSummary : AppCompatActivity() {
 
         bindViews()
         setContentData()
-        rvItem.adapter = adapter
+        setupLists()
         observeData()
     }
 
@@ -79,17 +83,30 @@ class ReceiptSummary : AppCompatActivity() {
         txtOrgCode = findViewById(R.id.txt_org_code)
         txtDate = findViewById(R.id.txt_date)
         txtHeaderId = findViewById(R.id.txt_header_id)
+
         txtTotGrade = findViewById(R.id.txt_tot_grade)
         txtTotBales = findViewById(R.id.txt_tot_bales)
         txtTotQty = findViewById(R.id.txt_tot_qty)
+
         txtNoData = findViewById(R.id.txt_no_data)
         txtComplete = findViewById(R.id.txt_complete)
+
+        rvHeader = findViewById(R.id.rv_header)
         rvItem = findViewById(R.id.rv_item)
 
         findViewById<FrameLayout>(R.id.constraint_back_container)
-            .setOnClickListener { finish() }
+            .setOnClickListener {
+                finish()
+            }
 
-        txtComplete.setOnClickListener { onCompleteClicked() }
+        txtComplete.setOnClickListener {
+            onCompleteClicked()
+        }
+    }
+
+    private fun setupLists() {
+        rvHeader.adapter = headerAdapter
+        rvItem.adapter = adapter
     }
 
     private fun setContentData() {

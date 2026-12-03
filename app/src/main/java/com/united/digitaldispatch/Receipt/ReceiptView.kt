@@ -1,3 +1,4 @@
+
 package com.united.digitaldispatch.Receipt
 
 import android.graphics.Color
@@ -17,6 +18,7 @@ import com.united.digitaldispatch.Apiservice.repository.ReceiptRepository
 import com.united.digitaldispatch.Apiservice.viewmodel.ReceiptViewModel
 import com.united.digitaldispatch.Apiservice.viewmodel.ReceiptViewModelFactory
 import com.united.digitaldispatch.R
+import com.united.digitaldispatch.Receipt.Adaptor.ReceiptViewHeaderAdapter
 import com.united.digitaldispatch.data.local.AppDatabase
 import com.united.digitaldispatch.data.local.entity.ReceiptDetailEntity
 import com.united.digitaldispatch.utils.SessionManager
@@ -30,7 +32,10 @@ class ReceiptView : AppCompatActivity() {
 
     private val viewModel: ReceiptViewModel by viewModels {
         ReceiptViewModelFactory(
-            ReceiptRepository(ApiClient.instance, AppDatabase.getInstance(applicationContext))
+            ReceiptRepository(
+                ApiClient.instance,
+                AppDatabase.getInstance(applicationContext)
+            )
         )
     }
 
@@ -42,15 +47,24 @@ class ReceiptView : AppCompatActivity() {
     private lateinit var txtTotBales: TextView
     private lateinit var txtTotQuantity: TextView
     private lateinit var txtNoData: TextView
+
+    private lateinit var rvHeader: RecyclerView
     private lateinit var rvItem: RecyclerView
 
-    private val adapter = ReceiptViewAdapter(onLongClick = { bale -> showBaleInfo(bale) })
+    private val headerAdapter = ReceiptViewHeaderAdapter()
+
+    private val adapter = ReceiptViewAdapter(
+        onLongClick = { bale ->
+            showBaleInfo(bale)
+        }
+    )
 
     private var shipmentNo: String = ""
     private var orgType: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContentView(R.layout.activity_receipt_view)
 
         shipmentNo = intent.getStringExtra(EXTRA_SHIPMENT_NO).orEmpty()
@@ -60,61 +74,111 @@ class ReceiptView : AppCompatActivity() {
 
         bindViews()
         setContentData()
-        rvItem.adapter = adapter
+        setupLists()
         observeBales()
     }
 
     private fun bindViews() {
+
         txtTitle = findViewById(R.id.txt_title)
         txtOrgCode = findViewById(R.id.txt_org_code)
         txtDate = findViewById(R.id.txt_date)
         txtHeaderId = findViewById(R.id.txt_header_id)
+
         txtTotCount = findViewById(R.id.txt_tot_count)
         txtTotBales = findViewById(R.id.txt_tot_bales)
         txtTotQuantity = findViewById(R.id.txt_total_quantity)
+
         txtNoData = findViewById(R.id.txt_no_data)
+
+        rvHeader = findViewById(R.id.rv_header)
         rvItem = findViewById(R.id.rv_item)
 
         findViewById<FrameLayout>(R.id.constraint_back_container)
-            .setOnClickListener { finish() }
+            .setOnClickListener {
+                finish()
+            }
     }
 
     private fun setContentData() {
-        txtTitle.text = if (orgType.isNotEmpty()) "Receipt ($orgType)" else "Receipt"
-        txtDate.text = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date())
+
+        txtTitle.text = if (orgType.isNotEmpty()) {
+            "Receipt ($orgType)"
+        } else {
+            "Receipt"
+        }
+
+        txtDate.text = SimpleDateFormat(
+            "dd-MM-yyyy",
+            Locale.getDefault()
+        ).format(Date())
+
         txtHeaderId.text = shipmentNo
     }
 
+    private fun setupLists() {
+
+        // Separate header RecyclerView
+        rvHeader.adapter = headerAdapter
+
+        // Separate data RecyclerView
+        rvItem.adapter = adapter
+    }
+
     private fun observeBales() {
-        viewModel.loadDetails(shipmentNo)   // starts the Room Flow for this shipment
+
+        viewModel.loadDetails(shipmentNo)
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.details.collect { bales -> render(bales) }
+
+                viewModel.details.collect { bales ->
+                    render(bales)
+                }
             }
         }
     }
 
     private fun render(bales: List<ReceiptDetailEntity>) {
+
         Log.d("ReceiptView", "bales=${bales.size}")
 
         adapter.submitList(bales)
-        txtNoData.visibility = if (bales.isNotEmpty()) View.GONE else View.VISIBLE
 
-        txtOrgCode.text = bales.firstOrNull()?.receiverOrgnCode.orEmpty()
+        txtNoData.visibility = if (bales.isNotEmpty()) {
+            View.GONE
+        } else {
+            View.VISIBLE
+        }
+
+        txtOrgCode.text = bales.firstOrNull()
+            ?.receiverOrgnCode.orEmpty()
 
         txtTotBales.text = bales.size.toString()
-        txtTotCount.text = bales
-            .count { it.status == ReceiptDetailEntity.STATUS_RECEIVED }
-            .toString()
-        txtTotQuantity.text = String.format(Locale.US, "%.2f", bales.sumOf { it.markedWt })
+
+        txtTotCount.text = bales.count {
+            it.status == ReceiptDetailEntity.STATUS_RECEIVED
+        }.toString()
+
+        txtTotQuantity.text = String.format(
+            Locale.US,
+            "%.2f",
+            bales.sumOf { it.markedWt }
+        )
     }
 
     private fun showBaleInfo(b: ReceiptDetailEntity) {
+
         val statusColor = when (b.syncStatus) {
-            ReceiptDetailEntity.SYNC_SUCCESS -> Color.parseColor("#2E7D32")   // uploaded: green
-            ReceiptDetailEntity.SYNC_FAILED -> Color.parseColor("#C0392B")    // failed: red
-            else -> Color.parseColor("#D9822B")                               // pending: orange
+
+            ReceiptDetailEntity.SYNC_SUCCESS ->
+                Color.parseColor("#2E7D32")
+
+            ReceiptDetailEntity.SYNC_FAILED ->
+                Color.parseColor("#C0392B")
+
+            else ->
+                Color.parseColor("#D9822B")
         }
 
         showInfoDetails(
@@ -132,7 +196,9 @@ class ReceiptView : AppCompatActivity() {
                 "Sync Status" to b.syncStatus,
                 "Server Message" to b.serverMessage.orEmpty()
             ),
-            highlight = mapOf("Sync Status" to statusColor)
+            highlight = mapOf(
+                "Sync Status" to statusColor
+            )
         )
     }
 

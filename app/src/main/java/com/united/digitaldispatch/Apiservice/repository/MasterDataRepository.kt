@@ -9,6 +9,7 @@ import com.united.digitaldispatch.Dispatch.models.CompleteDispatchResponse
 import com.united.digitaldispatch.Dispatch.models.CreateDispatchHeaderRequest
 import com.united.digitaldispatch.Dispatch.models.CreateDispatchHeaderResponse
 import com.united.digitaldispatch.Dispatch.models.DispatchHeaderItem
+import androidx.room.withTransaction
 import com.united.digitaldispatch.Dispatch.models.DispatchUploadRecord
 import com.united.digitaldispatch.Dispatch.models.DispatchUploadRequest
 import com.united.digitaldispatch.Dispatch.models.UploadSummary
@@ -944,8 +945,24 @@ class MasterDataRepository(
     }
 
     suspend fun saveDispatchDetail(detail: BaleDetail) {
+
         withContext(Dispatchers.IO) {
-            database.dispatchDetailDao().insert(detail)
+
+            database.withTransaction {
+
+                // 1. Save or update dispatch detail
+                database.dispatchDetailDao().insert(detail)
+
+                // 2. Update corresponding stock bale
+                val updatedRows = database.stockDao()
+                    .updateBaleStatus(detail.gpilBaleNumber)
+
+                if (updatedRows == 0) {
+                    throw IllegalStateException(
+                        "Bale ${detail.gpilBaleNumber} not found in stock table"
+                    )
+                }
+            }
         }
     }
 
@@ -1318,19 +1335,39 @@ class MasterDataRepository(
      * Insert, or update when the bale is already in this shipment.
      * Returns true when it was an update. Either way the bale goes back to PENDING.
      */
-    suspend fun savePswDispatchDetail(detail: PSWDispatchDetailEntity): Boolean {
+
+    suspend fun savePswDispatchDetail(
+        detail: PSWDispatchDetailEntity
+    ): Boolean {
         return withContext(Dispatchers.IO) {
-            val dao = database.pswDispatchDetailDao()
-            val old = dao.getBale(detail.shipmentNo, detail.baleNumber)
-            if (old != null) {
-                dao.update(detail.copy(id = old.id))
-                true
-            } else {
-                dao.insert(detail)
-                false
+            database.withTransaction {
+                val dao = database.pswDispatchDetailDao()
+                // Check whether this bale already exists in this shipment
+                val old = dao.getBale(
+                    detail.shipmentNo,
+                    detail.baleNumber
+                )
+                // Insert or update PSW dispatch detail
+                val isExisting = if (old != null) {
+                    dao.update(detail.copy(id = old.id))
+                    true
+                } else {
+                    dao.insert(detail)
+                    false
+                }
+                // Update corresponding stock bale
+                val updatedRows = database.stockDao()
+                    .updateBaleStatus(detail.baleNumber)
+                if (updatedRows == 0) {
+                    throw IllegalStateException(
+                        "Bale ${detail.baleNumber} not found in stock table"
+                    )
+                }
+                isExisting
             }
         }
     }
+
 
     suspend fun deletePswDetailByBale(shipmentNo: String, baleNo: String) {
         withContext(Dispatchers.IO) {

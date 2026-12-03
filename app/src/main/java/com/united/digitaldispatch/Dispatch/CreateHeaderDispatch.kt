@@ -16,6 +16,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.lifecycle.repeatOnLifecycle
 import com.united.digitaldispatch.Apiservice.network.ApiClient
 import com.united.digitaldispatch.Apiservice.repository.MasterDataRepository
@@ -134,6 +137,13 @@ class CreateHeaderDispatch : AppCompatActivity() {
         setContentView(R.layout.activity_create_header_dispatch)
 
         sessionManager = SessionManager(this)
+
+        findViewById<TextView>(R.id.txt_org_code).text =
+            sessionManager.getOrganizationCode().orEmpty()
+
+        findViewById<TextView>(R.id.txt_date).text =
+            SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date())
+
         db = AppDatabase.getInstance(applicationContext)
 
         initViews()

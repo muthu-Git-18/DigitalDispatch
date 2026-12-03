@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import com.united.digitaldispatch.Apiservice.repository.PswReceiptRepository
 
 /**
  * Offline-first sync entry point (upload + return sync).
@@ -34,7 +35,7 @@ object SyncManager {
     @Volatile
     private var activeShipmentNo: String? = null
 
-    enum class SyncModule { DISPATCH, PSW, RECEIPT }
+    enum class SyncModule { DISPATCH, PSW, RECEIPT, PSW_RECEIPT }
 
     @Volatile private var activeModule = SyncModule.DISPATCH
 
@@ -59,6 +60,7 @@ object SyncManager {
                         SyncModule.DISPATCH -> pullChanges(app, it, source = "network-restored")
                         SyncModule.PSW -> pullPswChanges(app, it, source = "network-restored")
                         SyncModule.RECEIPT -> pullReceiptChanges(app, it, source = "network-restored")
+                        SyncModule.PSW_RECEIPT -> pullPswReceiptChanges(app, it, source = "network-restored")
                     }
                 }
             }
@@ -74,6 +76,18 @@ object SyncManager {
     fun requestSync(context: Context) {
         if (NetworkMonitor.isHighQuality.value == true) {
             SyncScheduler.triggerImmediateSync(context)
+        }
+    }
+
+    fun clearActiveShipment(
+        shipmentNo: String,
+        module: SyncModule
+    ) {
+        if (
+            activeShipmentNo == shipmentNo &&
+            activeModule == module
+        ) {
+            activeShipmentNo = null
         }
     }
 
@@ -253,6 +267,91 @@ object SyncManager {
             } catch (e: Exception) {
                 android.util.Log.e("ReceiptSignalR", "Receipt completion cleanup failed: $shipmentNo", e)
             }
+        }
+    }
+
+    fun onPswReceiptShipmentCompleted(
+        context: Context,
+        shipmentNo: String
+    ) {
+        scope.launch {
+            try {
+                val db = AppDatabase.getInstance(context.applicationContext)
+
+                val repo = PswReceiptRepository(
+                    api = ApiClient.instance,
+                    dao = db.pswReceiptHeaderDao(),
+                    detailDao = db.pswReceiptDetailDao(),
+                    db = db
+                )
+
+                // Remove completed PSW Receipt data locally.
+                repo.removePswReceiptShipmentLocally(shipmentNo)
+
+                clearActiveShipment(
+                    shipmentNo,
+                    SyncModule.PSW_RECEIPT
+                )
+
+                // Notify the open PSW Receipt screen.
+                SyncEvents.pswReceiptShipmentCompleted.tryEmit(shipmentNo)
+
+                android.util.Log.d(
+                    "PswReceiptSignalR",
+                    "PSW Receipt completed and removed locally: $shipmentNo"
+                )
+
+            } catch (e: Exception) {
+                android.util.Log.e(
+                    "PswReceiptSignalR",
+                    "PSW Receipt completion cleanup failed: $shipmentNo",
+                    e
+                )
+            }
+        }
+    }
+
+    fun pullPswReceiptChanges(
+        context: Context,
+        shipmentNo: String,
+        hintChangeId: Long? = null,
+        source: String = "unknown"
+    ) {
+        android.util.Log.d(
+            "PswReceiptPull",
+            "[$source] PSW Receipt pull requested: shipment=$shipmentNo hint=$hintChangeId"
+        )
+
+        if (NetworkMonitor.isHighQuality.value != true) {
+            android.util.Log.w(
+                "PswReceiptPull",
+                "[$source] PSW Receipt pull skipped: network not good"
+            )
+            return
+        }
+
+        val appContext = context.applicationContext
+
+        scope.launch {
+            val db = AppDatabase.getInstance(appContext)
+
+            val repo = PswReceiptRepository(
+                api = ApiClient.instance,
+                dao = db.pswReceiptHeaderDao(),
+                detailDao = db.pswReceiptDetailDao(),
+                db = db
+            )
+
+            val result = repo.pullPswReceiptChanges(
+                shipmentNo,
+                hintChangeId
+            )
+
+            android.util.Log.d(
+                "PswReceiptPull",
+                "[$source] PSW Receipt pull finished: shipment=$shipmentNo " +
+                        "applied=${result.getOrDefault(0)} success=${result.isSuccess}"
+            )
         }
     }
 }
