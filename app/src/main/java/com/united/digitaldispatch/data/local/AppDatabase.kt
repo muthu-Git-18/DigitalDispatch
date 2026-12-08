@@ -33,6 +33,10 @@ import com.united.digitaldispatch.data.local.entity.PswDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.ReceiptDetailEntity
 import com.united.digitaldispatch.data.local.entity.ReceiptHeaderEntity
 import com.united.digitaldispatch.data.local.dao.PswReceiptDetailDao
+import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
+import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
+import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
+import com.united.digitaldispatch.data.local.entity.GtdTransferHeaderEntity
 import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
 
 @Database(
@@ -50,7 +54,12 @@ import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
                 ReceiptHeaderEntity::class,
                 ReceiptDetailEntity::class,
                 PswReceiptHeaderEntity::class,
-                PswReceiptDetailEntity::class
+                PswReceiptDetailEntity::class,
+                GtdTransferHeaderEntity::class,
+                GtdTransferDetailEntity::class,
+                GtdDispatchHeaderEntity::class,
+                GtdDispatchDetailEntity::class
+
                ],
     version = 4,
     exportSchema = false
