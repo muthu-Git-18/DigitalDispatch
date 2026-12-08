@@ -49,6 +49,7 @@ import com.united.digitaldispatch.sync.NetworkMonitor
 import com.united.digitaldispatch.sync.SyncEvents
 import com.united.digitaldispatch.sync.SyncManager
 import com.united.digitaldispatch.utils.CompletionDialog
+import com.united.digitaldispatch.utils.CompletionStatus
 import com.united.digitaldispatch.utils.TimeUtils
 import com.united.digitaldispatch.utils.goBackToDispatchList
 import kotlinx.coroutines.launch
@@ -367,45 +368,81 @@ class DispatchDetails : AppCompatActivity() {
     private fun observeViewModel() {
 
         lifecycleScope.launch {
-
             repeatOnLifecycle(Lifecycle.State.STARTED) {
 
+                // Observe Dispatch Header
                 launch {
                     viewModel.header.collect { state ->
+
                         when (state) {
+
                             is HeaderState.Loading -> {
+                                // Header loading
                             }
-                            is HeaderState.Loaded -> onHeaderLoaded(state.header)
+
+                            is HeaderState.Loaded -> {
+                                onHeaderLoaded(state.header)
+                            }
+
                             is HeaderState.Missing -> {
                                 showError(
                                     "Header Not Found",
                                     "This dispatch header is not available on the device.\nPlease go back and refresh."
-                                ) { finish() }
+                                ) {
+                                    finish()
+                                }
                             }
                         }
                     }
                 }
 
+                // Observe Bale Lookup
                 launch {
                     viewModel.baleLookup.collect { state ->
+
                         when (state) {
+
                             is BaleLookupState.Idle -> {
+                                // No lookup in progress
                             }
+
+                            is BaleLookupState.Loading -> {
+                                // Live availability API check in progress
+                            }
+
                             is BaleLookupState.Found -> {
                                 viewModel.resetBaleLookup()
                                 onBaleFound(state.info)
                             }
+
                             is BaleLookupState.NotFound -> {
                                 viewModel.resetBaleLookup()
                                 onBaleNotFound(state.baleNo)
                             }
+
+                            is BaleLookupState.Error -> {
+                                viewModel.resetBaleLookup()
+
+                                showError(
+                                    "Bale Not Available",
+                                    state.message
+                                ) {
+                                    clearFields()
+                                }
+                            }
+
                             is BaleLookupState.Existing -> {
                                 viewModel.resetBaleLookup()
                                 onBaleAlreadyScanned(state.detail)
                             }
+
                             is BaleLookupState.InOtherShipment -> {
                                 viewModel.resetBaleLookup()
-                                showError("Bale Not Available", "Bale Dispatched in some other header") {
+
+                                showError(
+                                    "Bale Not Available",
+                                    "Bale Dispatched in some other header"
+                                ) {
                                     clearFields()
                                 }
                             }
@@ -413,23 +450,29 @@ class DispatchDetails : AppCompatActivity() {
                     }
                 }
 
+                // Observe Dispatch Detail Changes
                 launch {
-                    // a download changed the local bales -> reload the list
                     SyncEvents.detailsChanged.collect { changedShipment ->
-                        if (changedShipment == shipmentNo) viewModel.loadDetails(shipmentNo)
+
+                        if (changedShipment == shipmentNo) {
+                            viewModel.loadDetails(shipmentNo)
+                        }
                     }
                 }
 
+                // Observe Dispatch Details List
                 launch {
                     viewModel.details.collect { list ->
 
-                        val pending = list.count { it.syncStatus != BaleDetail.SYNC_SUCCESS }
+                        val pending = list.count {
+                            it.syncStatus != BaleDetail.SYNC_SUCCESS
+                        }
 
                         val total = list.size.toString()
 
                         val text = SpannableStringBuilder(total)
 
-                        // original count -> green
+                        // Original count -> Green
                         text.setSpan(
                             ForegroundColorSpan(COLOR_COUNT_OK),
                             0,
@@ -437,10 +480,13 @@ class DispatchDetails : AppCompatActivity() {
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
 
-                        // pending -> red
+                        // Pending count -> Red
                         if (pending > 0) {
+
                             val start = text.length
+
                             text.append(" ($pending pending)")
+
                             text.setSpan(
                                 ForegroundColorSpan(COLOR_COUNT_PENDING),
                                 start,
@@ -541,7 +587,7 @@ class DispatchDetails : AppCompatActivity() {
         edtBaleNo.error = null
 
         // this shipment -> other shipment -> stock table (answer comes in observeViewModel)
-        viewModel.lookupBale(bale, shipmentNo)
+        viewModel.lookupBale(baleNo = bale, shipmentNo = shipmentNo, orgCode = orgCode)
     }
 
     private fun startBarcodeScan() {
@@ -630,19 +676,6 @@ class DispatchDetails : AppCompatActivity() {
         // not TAP -> the bale must be classified
         if (moduleType != "TAP" && info.grade.isBlank()) {
             showError("Classification Pending", "Please Complete Classification For this Bale") {
-                clearFields()
-            }
-            return
-        }
-
-        // bale must be available in this organization
-        val available =
-            info.status == "Y" &&
-                    info.processStatus == "N" &&
-                    info.currentOrgnCode == orgCode
-
-        if (!available) {
-            showError("Bale Not Available", "Bale in some other process") {
                 clearFields()
             }
             return
@@ -921,13 +954,13 @@ class DispatchDetails : AppCompatActivity() {
         }
 
         // already on the server: there is no delete API yet
-        if (existing.syncStatus == BaleDetail.SYNC_SUCCESS) {
+        /*if (existing.syncStatus == BaleDetail.SYNC_SUCCESS) {
             showError(
                 "Already Uploaded",
                 "This bale is already uploaded to the server.\nDelete is not available yet."
             )
             return
-        }
+        }*/
 
         DeleteConfirmDialog(
             activity = this,
@@ -935,10 +968,32 @@ class DispatchDetails : AppCompatActivity() {
             highlight = bale,
             message = "This bale will be removed from this shipment.\nThis action cannot be undone."
         ) {
-            viewModel.deleteDetail(existing) {
-                toast("Deleted Successfully")
-                clearFields()
-            }
+            viewModel.deleteDetail(
+                detail = existing,
+                onDeleted = {
+                    runOnUiThread {
+                        CompletionDialog(
+                            activity = this,
+                            title = "Successfully Deleted",
+                            message = "Bale deleted successfully.",
+                            status = CompletionStatus.SUCCESS
+                        ) {
+                            clearFields()
+                            viewModel.loadDetails(shipmentNo)
+                        }.show()
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        CompletionDialog(
+                            activity = this,
+                            title = "Delete Failed",
+                            message = message,
+                            status = CompletionStatus.ERROR
+                        ).show()
+                    }
+                }
+            )
         }.show()
     }
 

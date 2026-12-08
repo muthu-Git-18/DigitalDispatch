@@ -123,26 +123,33 @@ class DispatchViewModel(
         MutableStateFlow<DeleteHeaderState>(DeleteHeaderState.Idle)
 
     val deleteHeaderState: StateFlow<DeleteHeaderState> = _deleteHeaderState
-/*
 
     fun deleteDispatchHeader(shipmentNo: String) {
+
+        if (_deleteHeaderState.value is DeleteHeaderState.Loading) {
+            return
+        }
 
         viewModelScope.launch {
 
             _deleteHeaderState.value = DeleteHeaderState.Loading
 
             _deleteHeaderState.value =
-                repository.deleteDispatchHeader(shipmentNo).fold(
-                    onSuccess = { message -> DeleteHeaderState.Success(message) },
-                    onFailure = { e ->
+                repository.deleteShipment(
+                    shipmentNo = shipmentNo,
+                    isPsw = false
+                ).fold(
+                    onSuccess = { message ->
+                        DeleteHeaderState.Success(message)
+                    },
+                    onFailure = { exception ->
                         DeleteHeaderState.Error(
-                            e.message ?: "Failed to delete shipment"
+                            exception.message ?: "Failed to delete shipment"
                         )
                     }
                 )
         }
     }
-*/
 
     fun resetDeleteHeaderState() {
         _deleteHeaderState.value = DeleteHeaderState.Idle
@@ -168,24 +175,42 @@ class DispatchViewModel(
     private val _baleLookup = MutableStateFlow<BaleLookupState>(BaleLookupState.Idle)
     val baleLookup: StateFlow<BaleLookupState> = _baleLookup
 
-    fun lookupBale(baleNo: String, shipmentNo: String) {
+    fun lookupBale(
+        baleNo: String,
+        shipmentNo: String,
+        orgCode: String
+    ) {
         viewModelScope.launch {
-
+            _baleLookup.value = BaleLookupState.Loading
+            // Step 1: Check local dispatch details first
             val saved = repository.findDetailByBale(baleNo)
-
-            _baleLookup.value = when {
-
-                saved != null && saved.shipmentNo == shipmentNo ->
-                    BaleLookupState.Existing(saved)
-
-                saved != null ->
-                    BaleLookupState.InOtherShipment(saved)
-
+            when {
+                // Already scanned in this shipment
+                saved != null && saved.shipmentNo == shipmentNo -> {
+                    _baleLookup.value = BaleLookupState.Existing(saved)
+                }
+                // Already scanned in another shipment
+                saved != null -> {
+                    _baleLookup.value = BaleLookupState.InOtherShipment(saved)
+                }
+                // Not found in local dispatch details:
+                // ask the server for live availability
                 else -> {
-                    val info = repository.findBaleInStock(baleNo)
-
-                    if (info == null) BaleLookupState.NotFound(baleNo)
-                    else BaleLookupState.Found(info)
+                    val result = repository.checkBaleAvailabilityAndGetInfo(
+                        shipmentNo = shipmentNo,
+                        baleNo = baleNo,
+                        orgCode = orgCode
+                    )
+                    _baleLookup.value = result.fold(
+                        onSuccess = { info ->
+                            BaleLookupState.Found(info)
+                        },
+                        onFailure = { exception ->
+                            BaleLookupState.Error(
+                                exception.message ?: "Bale availability check failed"
+                            )
+                        }
+                    )
                 }
             }
         }
@@ -223,10 +248,25 @@ class DispatchViewModel(
         }
     }
 
-    fun deleteDetail(detail: BaleDetail, onDeleted: () -> Unit = {}) {
+    fun deleteDetail(
+        detail: BaleDetail,
+        onDeleted: (String) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            repository.deleteDispatchDetail(detail.detailId)
-            onDeleted()
+
+            val result = repository.deleteDispatchDetail(detail)
+
+            result.fold(
+                onSuccess = { message ->
+                    onDeleted(message)
+                },
+                onFailure = { exception ->
+                    onError(
+                        exception.message ?: "Failed to delete bale"
+                    )
+                }
+            )
         }
     }
 
@@ -455,16 +495,18 @@ sealed class HeaderState {
 }
 
 sealed class BaleLookupState {
+
     object Idle : BaleLookupState()
 
-    /** bale found in the local stock table */
+    object Loading : BaleLookupState()
+
     data class Found(val info: BaleInfo) : BaleLookupState()
 
     data class NotFound(val baleNo: String) : BaleLookupState()
 
-    /** already scanned in THIS shipment */
+    data class Error(val message: String) : BaleLookupState()
+
     data class Existing(val detail: BaleDetail) : BaleLookupState()
 
-    /** already scanned in ANOTHER shipment */
     data class InOtherShipment(val detail: BaleDetail) : BaleLookupState()
 }

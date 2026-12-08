@@ -7,7 +7,10 @@ import android.text.TextWatcher
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.TextView
+import com.united.digitaldispatch.Apiservice.viewmodel.DeletePswHeaderState
 import android.widget.Toast
+import com.united.digitaldispatch.utils.CompletionDialog
+import com.united.digitaldispatch.utils.CompletionStatus
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
@@ -68,6 +71,8 @@ class PswDispatch : AppCompatActivity() {
     private var allHeaders: List<PswDispatchHeaderEntity> = emptyList()
     private var animateNextSubmit = true
 
+    private var deletingShipmentNo: String? = null
+
     private val viewModel: PswDispatchViewModel by viewModels {
         PswDispatchViewModelFactory(
             MasterDataRepository(
@@ -94,7 +99,7 @@ class PswDispatch : AppCompatActivity() {
         setupClickListeners()
         observeHeaders()
         observeSync()
-        //observeDelete()
+        observeDelete()
     }
 
     override fun onResume() {
@@ -182,7 +187,8 @@ class PswDispatch : AppCompatActivity() {
             highlight = header.shipmentNo,
             message = "This shipment will be deleted.\nThis action cannot be undone."
         ) {
-           // viewModel.deletePswDispatchHeader( header.shipmentNo )
+            deletingShipmentNo = header.shipmentNo
+            viewModel.deletePswDispatchHeader(header.shipmentNo)
         }.show()
     }
 
@@ -297,53 +303,72 @@ class PswDispatch : AppCompatActivity() {
         }
     }
 
-//    private fun observeDelete() {
-//
-//        lifecycleScope.launch {
-//
-//            repeatOnLifecycle(Lifecycle.State.STARTED) {
-//
-//                viewModel.deletePswHeaderState.collect { state ->
-//
-//                    when (state) {
-//
-//                        is DeletePswHeaderState.Idle -> {
-//                        }
-//
-//                        is DeletePswHeaderState.Loading -> {
-//                            loader.show("Deleting Shipment")
-//                        }
-//
-//                        is DeletePswHeaderState.Success -> {
-//                            loader.dismiss()
-//
-//                            Toast.makeText(
-//                                this@PswDispatch,
-//                                state.message,
-//                                Toast.LENGTH_SHORT
-//                            ).show()
-//
-//                            viewModel.resetDeletePswHeaderState()
-//
-//                            viewModel.loadLocalPswHeaders()
-//                        }
-//
-//                        is DeletePswHeaderState.Error -> {
-//                            loader.dismiss()
-//
-//                            Toast.makeText(
-//                                this@PswDispatch,
-//                                state.message,
-//                                Toast.LENGTH_LONG
-//                            ).show()
-//
-//                            viewModel.resetDeletePswHeaderState()
-//                        }
-//                    }
-//                }
-//            }
-//        }
-//    }
+
+
+    private fun observeDelete() {
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+
+                viewModel.deletePswHeaderState.collect { state ->
+
+                    when (state) {
+
+                        is DeletePswHeaderState.Idle -> {
+                            // No action
+                        }
+
+                        is DeletePswHeaderState.Loading -> {
+                            loader.show("Deleting Shipment")
+                        }
+
+                        is DeletePswHeaderState.Success -> {
+
+                            loader.dismiss()
+
+                            val shipmentNo = deletingShipmentNo
+
+                            CompletionDialog(
+                                activity = this@PswDispatch,
+                                title = "Shipment Deleted!",
+                                message = state.message,
+                                detail = shipmentNo,
+                                buttonText = "Done",
+                                status = CompletionStatus.SUCCESS
+                            ).show()
+
+                            deletingShipmentNo = null
+
+                            viewModel.resetDeletePswHeaderState()
+
+                            // Refresh PSW headers after successful deletion
+                            viewModel.loadLocalPswHeaders()
+                        }
+
+                        is DeletePswHeaderState.Error -> {
+
+                            loader.dismiss()
+
+                            CompletionDialog(
+                                activity = this@PswDispatch,
+                                title = "Unable to Delete!",
+                                message = state.message,
+                                detail = deletingShipmentNo,
+                                buttonText = "OK",
+                                status = CompletionStatus.ERROR
+                            ).show()
+
+                            deletingShipmentNo = null
+
+                            viewModel.resetDeletePswHeaderState()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+
 
     private fun observeHeaders() {
 

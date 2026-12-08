@@ -64,5 +64,13 @@ interface StockDao {
 """)
     suspend fun updateBaleStatus(baleNo: String): Int
 
+    @Query("""
+    UPDATE stock_table
+    SET procesS_STATUS = 'N',
+        status = 'Y'
+    WHERE gpiL_BALE_NUMBER = :baleNo
+""")
+    suspend fun restoreBaleStatus(baleNo: String): Int
+
 }
 

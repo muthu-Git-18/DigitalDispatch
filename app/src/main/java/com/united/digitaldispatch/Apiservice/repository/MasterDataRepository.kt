@@ -10,11 +10,14 @@ import com.united.digitaldispatch.Dispatch.models.CreateDispatchHeaderRequest
 import com.united.digitaldispatch.Dispatch.models.CreateDispatchHeaderResponse
 import com.united.digitaldispatch.Dispatch.models.DispatchHeaderItem
 import androidx.room.withTransaction
+import com.united.digitaldispatch.Dispatch.models.DeleteShipmentRequest
+import com.united.digitaldispatch.Dispatch.models.DeleteShipmentResponse
 import com.united.digitaldispatch.Dispatch.models.DispatchUploadRecord
 import com.united.digitaldispatch.Dispatch.models.DispatchUploadRequest
 import com.united.digitaldispatch.Dispatch.models.UploadSummary
 import com.united.digitaldispatch.Login.models.MasterDataResponse
 import com.united.digitaldispatch.data.local.AppDatabase
+import com.united.digitaldispatch.Dispatch.models.CheckBaleStockAvailabilityRequest
 import com.united.digitaldispatch.data.local.entity.DispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.ItemMasterEntity
 import com.united.digitaldispatch.data.local.entity.OrganizationEntity
@@ -894,6 +897,62 @@ class MasterDataRepository(
         }
     }
 
+    suspend fun checkBaleAvailabilityAndGetInfo(
+        shipmentNo: String,
+        baleNo: String,
+        orgCode: String
+    ): Result<BaleInfo> {
+        return try {
+            val request = CheckBaleStockAvailabilityRequest(
+                shipmentNo = shipmentNo,
+                gpilBaleNumber = baleNo,
+                currOrgnCode = orgCode
+            )
+            // Step 1: Check availability from the live server
+            val response = apiService.checkBaleStockAvailability(request)
+            // Step 2: Handle HTTP errors
+            if (!response.isSuccessful) {
+                val rawError = response.errorBody()?.string()
+                val serverMessage = try {
+                    val json = JSONObject(rawError.orEmpty())
+                    val data = json.optJSONObject("data")
+                    data?.optString("output")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: json.optString("message")
+                            .takeIf { it.isNotBlank() }
+                } catch (e: Exception) {
+                    null
+                }
+                throw Exception(
+                    serverMessage ?: "Availability check failed. HTTP ${response.code()}"
+                )
+            }
+            // Step 3: Read successful HTTP response
+            val body = response.body()
+                ?: throw Exception("Empty availability response")
+            val availability = body.data
+                ?: throw Exception(body.message ?: "Invalid availability response")
+            // Step 4: Check the actual availability flag
+            if (availability.isAvailable != true) {
+                val message = availability.output
+                    ?.takeIf { it.isNotBlank() }
+                    ?: body.message
+                    ?: "Bale is not available in stock"
+
+                throw Exception(message)
+            }
+            // Step 5: Server confirmed availability.
+            // Use Room ONLY to retrieve descriptive bale details.
+            val localBale = findBaleInStock(baleNo)
+                ?: throw Exception("Bale is available on the server, but its details are missing from local stock. Please sync master data.")
+            Result.success(localBale)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     // Read available crops from locally stored stock
     suspend fun getLocalStockCrops(): List<String> {
@@ -966,9 +1025,81 @@ class MasterDataRepository(
         }
     }
 
-    suspend fun deleteDispatchDetail(detailId: String) {
-        withContext(Dispatchers.IO) {
-            database.dispatchDetailDao().deleteByDetailId(detailId)
+    suspend fun deleteDispatchDetail(
+        detail: BaleDetail
+    ): Result<String> {
+
+        return try {
+
+            // 1. Call backend API first
+            val response = apiService.deleteDispatchBale(
+                gpilBaleNumber = detail.gpilBaleNumber,
+                shipmentNo = detail.shipmentNo,
+                senderOrgnCode = detail.senderOrgnCode
+            )
+
+            if (!response.isSuccessful) {
+                val rawError = response.errorBody()?.string()
+
+                throw Exception(
+                    parseServerMessage(rawError)
+                        ?: "Delete bale failed. HTTP ${response.code()}"
+                )
+            }
+
+            val body = response.body()
+                ?: throw Exception("Delete bale response is empty")
+
+            // 2. Verify backend success
+            if (!body.statusCode.equals("SUCCESS", ignoreCase = true) ||
+                body.data?.resultCode != 1
+            ) {
+                throw Exception(
+                    body.data?.resultMessage
+                        ?: body.message
+                        ?: "Failed to delete bale"
+                )
+            }
+
+            // 3. Update local database only after backend success
+            withContext(Dispatchers.IO) {
+                database.withTransaction {
+
+                    val restoredRows = database.stockDao()
+                        .restoreBaleStatus(detail.gpilBaleNumber)
+
+                    if (restoredRows == 0) {
+                        throw IllegalStateException(
+                            "Bale not found in stock table. Please sync stock."
+                        )
+                    }
+
+                    database.dispatchDetailDao()
+                        .deleteByShipmentAndBale(
+                            detail.shipmentNo,
+                            detail.gpilBaleNumber
+                        )
+                }
+            }
+
+            Result.success(
+                body.data.resultMessage.ifBlank {
+                    body.message ?: "Bale deleted successfully"
+                }
+            )
+
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+
+        } catch (e: Exception) {
+
+            android.util.Log.e(
+                "MasterDataRepository",
+                "Dispatch bale deletion failed",
+                e
+            )
+
+            Result.failure(e)
         }
     }
 
@@ -1307,6 +1438,92 @@ class MasterDataRepository(
         }
     }
 
+    // ------------------------------
+// DELETE SHIPMENT (DISPATCH + PSW)
+// ------------------------------
+
+
+
+    suspend fun deleteShipment(
+        shipmentNo: String,
+        isPsw: Boolean
+    ): Result<String> {
+
+        return try {
+
+            // Send shipmentNo as a query parameter
+            val response = apiService.deleteShipment(shipmentNo)
+
+            // Read error body only once
+            val rawError = if (!response.isSuccessful) {
+                response.errorBody()?.string()
+            } else {
+                null
+            }
+
+            android.util.Log.e(
+                "DELETE_DEBUG",
+                "Shipment: $shipmentNo, HTTP: ${response.code()}, Error: $rawError"
+            )
+
+            if (!response.isSuccessful) {
+                throw Exception(
+                    parseServerMessage(rawError)
+                        ?: rawError?.takeIf { it.isNotBlank() }
+                        ?: "Delete shipment failed. HTTP ${response.code()}"
+                )
+            }
+
+            val deleteResponse = response.body()
+                ?: throw Exception("Delete shipment response is empty")
+
+            // Check shipment processing state
+            if (deleteResponse.statusCode.equals(
+                    "IN_PROCESS",
+                    ignoreCase = true
+                )
+            ) {
+                throw Exception("Shipment is in process and cannot be deleted.")
+            }
+
+            // Verify backend success
+            if (!deleteResponse.statusCode.equals(
+                    "SUCCESS",
+                    ignoreCase = true
+                )
+            ) {
+                throw Exception(
+                    deleteResponse.message
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Failed to delete shipment."
+                )
+            }
+
+            // Remove local records only after backend confirms success
+            if (isPsw) {
+                removePswShipmentLocally(shipmentNo)
+            } else {
+                removeShipmentLocally(shipmentNo)
+            }
+
+            Result.success(
+                deleteResponse.message ?: "Shipment deleted successfully"
+            )
+
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+
+        } catch (e: Exception) {
+
+            android.util.Log.e(
+                "MasterDataRepository",
+                "Delete shipment failed: $shipmentNo",
+                e
+            )
+
+            Result.failure(e)
+        }
+    }
 
     ///////////////////Dispatch over ---- Next Psw dispatch here starts -----//////////////
 
@@ -1369,9 +1586,85 @@ class MasterDataRepository(
     }
 
 
-    suspend fun deletePswDetailByBale(shipmentNo: String, baleNo: String) {
-        withContext(Dispatchers.IO) {
-            database.pswDispatchDetailDao().deleteBale(shipmentNo, baleNo)
+    suspend fun deletePswDetailByBale(
+        detail: PSWDispatchDetailEntity
+    ): Result<String> {
+
+        return try {
+
+            val senderCode = detail.senderOrgnCode
+                ?.takeIf { it.isNotBlank() }
+                ?: throw Exception("Sender organisation code is missing")
+
+            // 1. Call backend API
+            val response = apiService.deleteDispatchBale(
+                gpilBaleNumber = detail.baleNumber,
+                shipmentNo = detail.shipmentNo,
+                senderOrgnCode = senderCode
+            )
+
+            if (!response.isSuccessful) {
+                val rawError = response.errorBody()?.string()
+
+                throw Exception(
+                    parseServerMessage(rawError)
+                        ?: "Delete PSW bale failed. HTTP ${response.code()}"
+                )
+            }
+
+            val body = response.body()
+                ?: throw Exception("Delete PSW bale response is empty")
+
+            // 2. Verify backend success
+            if (!body.statusCode.equals("SUCCESS", ignoreCase = true) ||
+                body.data?.resultCode != 1
+            ) {
+                throw Exception(
+                    body.data?.resultMessage
+                        ?: body.message
+                        ?: "Failed to delete PSW bale"
+                )
+            }
+
+            // 3. Update local database
+            withContext(Dispatchers.IO) {
+                database.withTransaction {
+
+                    val restoredRows = database.stockDao()
+                        .restoreBaleStatus(detail.baleNumber)
+
+                    if (restoredRows == 0) {
+                        throw IllegalStateException(
+                            "Bale not found in stock table. Please sync stock."
+                        )
+                    }
+
+                    database.pswDispatchDetailDao()
+                        .deleteBale(
+                            detail.shipmentNo,
+                            detail.baleNumber
+                        )
+                }
+            }
+
+            Result.success(
+                body.data.resultMessage.ifBlank {
+                    body.message ?: "PSW bale deleted successfully"
+                }
+            )
+
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+
+        } catch (e: Exception) {
+
+            android.util.Log.e(
+                "MasterDataRepository",
+                "PSW bale deletion failed",
+                e
+            )
+
+            Result.failure(e)
         }
     }
 
