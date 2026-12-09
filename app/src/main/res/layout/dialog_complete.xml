@@ -21,11 +21,29 @@
         android:paddingEnd="22dp"
         android:paddingBottom="22dp">
 
-        <com.united.digitaldispatch.utils.CompleteCheckView
-            android:id="@+id/completeCheck"
+        <!-- Success / Failure animation container -->
+        <FrameLayout
+            android:id="@+id/completeIconContainer"
             android:layout_width="200dp"
-            android:layout_height="190dp" />
+            android:layout_height="190dp"
+            android:layout_gravity="center">
 
+            <!-- Success tick animation -->
+            <com.united.digitaldispatch.utils.CompleteCheckView
+                android:id="@+id/completeCheck"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <!-- Failure cross animation -->
+            <com.united.digitaldispatch.utils.CompleteErrorView
+                android:id="@+id/completeError"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+        </FrameLayout>
+
+        <!-- Dialog title -->
         <TextView
             android:id="@+id/txtCompleteTitle"
             android:layout_width="wrap_content"
@@ -36,6 +54,7 @@
             android:textSize="21sp"
             android:textStyle="bold" />
 
+        <!-- Dialog message -->
         <TextView
             android:id="@+id/txtCompleteMessage"
             android:layout_width="wrap_content"
@@ -46,6 +65,7 @@
             android:textColor="#5F6F66"
             android:textSize="14sp" />
 
+        <!-- Optional shipment / receipt number -->
         <TextView
             android:id="@+id/txtCompleteDetail"
             android:layout_width="wrap_content"
@@ -63,6 +83,7 @@
             android:textStyle="bold"
             android:visibility="gone" />
 
+        <!-- Dialog action button -->
         <TextView
             android:id="@+id/txtCompleteOk"
             android:layout_width="match_parent"

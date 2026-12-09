@@ -94,48 +94,54 @@ class PswDispatchViewModel(
     // DELETE PSW DISPATCH HEADER
     // ---------------------------------
 
-//    private val _deletePswHeaderState =
-//        MutableStateFlow<DeletePswHeaderState>(
-//            DeletePswHeaderState.Idle
-//        )
-//
-//    val deletePswHeaderState: StateFlow<DeletePswHeaderState> =
-//        _deletePswHeaderState
-//
-//
-//    fun deletePswDispatchHeader(
-//        shipmentNo: String
-//    ) {
-//
-//        viewModelScope.launch {
-//
-//            _deletePswHeaderState.value =
-//                DeletePswHeaderState.Loading
-//
-//            _deletePswHeaderState.value =
-//                repository.deletePswDispatchHeader(shipmentNo)
-//                    .fold(
-//
-//                        onSuccess = { message ->
-//                            DeletePswHeaderState.Success(message)
-//                        },
-//
-//                        onFailure = { exception ->
-//                            DeletePswHeaderState.Error(
-//                                exception.message
-//                                    ?: "Failed to delete shipment"
-//                            )
-//                        }
-//                    )
-//        }
-//    }
-//
-//
-//    fun resetDeletePswHeaderState() {
-//
-//        _deletePswHeaderState.value =
-//            DeletePswHeaderState.Idle
-//    }
+// ---------------------------------
+// DELETE PSW DISPATCH HEADER
+// ---------------------------------
+
+    private val _deletePswHeaderState =
+        MutableStateFlow<DeletePswHeaderState>(
+            DeletePswHeaderState.Idle
+        )
+
+    val deletePswHeaderState: StateFlow<DeletePswHeaderState> =
+        _deletePswHeaderState
+
+    fun deletePswDispatchHeader(shipmentNo: String) {
+
+        if (_deletePswHeaderState.value is DeletePswHeaderState.Loading) {
+            return
+        }
+
+        viewModelScope.launch {
+
+            _deletePswHeaderState.value =
+                DeletePswHeaderState.Loading
+
+            _deletePswHeaderState.value =
+                repository.deleteShipment(
+                    shipmentNo = shipmentNo,
+                    isPsw = true
+                ).fold(
+
+                    onSuccess = { message ->
+                        DeletePswHeaderState.Success(message)
+                    },
+
+                    onFailure = { exception ->
+                        DeletePswHeaderState.Error(
+                            exception.message
+                                ?: "Failed to delete shipment"
+                        )
+                    }
+                )
+        }
+    }
+
+    fun resetDeletePswHeaderState() {
+        _deletePswHeaderState.value =
+            DeletePswHeaderState.Idle
+    }
+
 
 
     // ---------------------------------
@@ -241,24 +247,42 @@ class PswDispatchViewModel(
     private val _baleLookup = MutableStateFlow<PswBaleLookupState>(PswBaleLookupState.Idle)
     val baleLookup: StateFlow<PswBaleLookupState> = _baleLookup
 
-    fun lookupPswBale(baleNo: String, shipmentNo: String) {
+    fun lookupPswBale(
+        baleNo: String,
+        shipmentNo: String,
+        orgCode: String
+    ) {
         viewModelScope.launch {
-
+            _baleLookup.value = PswBaleLookupState.Loading
+            // Step 1: Check local PSW dispatch details first
             val saved = repository.findPswDetailByBale(baleNo)
-
-            _baleLookup.value = when {
-
-                saved != null && saved.shipmentNo == shipmentNo ->
-                    PswBaleLookupState.Existing(saved)
-
-                saved != null ->
-                    PswBaleLookupState.InOtherShipment(saved)
-
+            when {
+                // Already scanned in this PSW shipment
+                saved != null && saved.shipmentNo == shipmentNo -> {
+                    _baleLookup.value = PswBaleLookupState.Existing(saved)
+                }
+                // Already scanned in another PSW shipment
+                saved != null -> {
+                    _baleLookup.value = PswBaleLookupState.InOtherShipment(saved)
+                }
+                // No local duplicate: check live server availability
                 else -> {
-                    val info = repository.findBaleInStock(baleNo)
-
-                    if (info == null) PswBaleLookupState.NotFound(baleNo)
-                    else PswBaleLookupState.Found(info)
+                    val result = repository.checkBaleAvailabilityAndGetInfo(
+                        shipmentNo = shipmentNo,
+                        baleNo = baleNo,
+                        orgCode = orgCode
+                    )
+                    _baleLookup.value = result.fold(
+                        onSuccess = { info ->
+                            PswBaleLookupState.Found(info)
+                        },
+                        onFailure = { exception ->
+                            PswBaleLookupState.Error(
+                                exception.message
+                                    ?: "Bale availability check failed"
+                            )
+                        }
+                    )
                 }
             }
         }
@@ -295,10 +319,25 @@ class PswDispatchViewModel(
         }
     }
 
-    fun deletePswDetail(detail: PSWDispatchDetailEntity, onDeleted: () -> Unit = {}) {
+    fun deletePswDetail(
+        detail: PSWDispatchDetailEntity,
+        onDeleted: (String) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
         viewModelScope.launch {
-            repository.deletePswDetailByBale(detail.shipmentNo, detail.baleNumber)
-            onDeleted()
+
+            val result = repository.deletePswDetailByBale(detail)
+
+            result.fold(
+                onSuccess = { message ->
+                    onDeleted(message)
+                },
+                onFailure = { exception ->
+                    onError(
+                        exception.message ?: "Failed to delete PSW bale"
+                    )
+                }
+            )
         }
     }
 
@@ -442,16 +481,18 @@ sealed class PswHeaderState {
 }
 
 sealed class PswBaleLookupState {
+
     object Idle : PswBaleLookupState()
 
-    /** bale found in the local stock table */
+    object Loading : PswBaleLookupState()
+
     data class Found(val info: BaleInfo) : PswBaleLookupState()
 
     data class NotFound(val baleNo: String) : PswBaleLookupState()
 
-    /** already scanned in THIS shipment */
+    data class Error(val message: String) : PswBaleLookupState()
+
     data class Existing(val detail: PSWDispatchDetailEntity) : PswBaleLookupState()
 
-    /** already scanned in ANOTHER shipment */
     data class InOtherShipment(val detail: PSWDispatchDetailEntity) : PswBaleLookupState()
 }

@@ -45,6 +45,7 @@ import com.united.digitaldispatch.sync.NetworkMonitor
 import com.united.digitaldispatch.sync.PswDispatchSignalRService
 import com.united.digitaldispatch.sync.SyncManager
 import com.united.digitaldispatch.utils.AppAlertDialog
+import com.united.digitaldispatch.utils.CompletionStatus
 import com.united.digitaldispatch.utils.DecimalInputFilter
 import com.united.digitaldispatch.utils.DeleteConfirmDialog
 import com.united.digitaldispatch.utils.SessionManager
@@ -341,45 +342,75 @@ class PSWDispatchDetails : AppCompatActivity() {
     private fun observeViewModel() {
 
         lifecycleScope.launch {
-
             repeatOnLifecycle(Lifecycle.State.STARTED) {
 
+                // Observe PSW dispatch header
                 launch {
                     viewModel.header.collect { state ->
                         when (state) {
                             is PswHeaderState.Loading -> {
+                                // Loading
                             }
-                            is PswHeaderState.Loaded -> onHeaderLoaded(state.header)
+                            is PswHeaderState.Loaded -> {
+                                onHeaderLoaded(state.header)
+                            }
+
                             is PswHeaderState.Missing -> {
                                 showError(
                                     "Header Not Found",
                                     "This PSW dispatch header is not available on the device.\nPlease go back and refresh."
-                                ) { finish() }
+                                ) {
+                                    finish()
+                                }
                             }
                         }
                     }
                 }
 
+                // Observe bale lookup
                 launch {
                     viewModel.baleLookup.collect { state ->
                         when (state) {
+
                             is PswBaleLookupState.Idle -> {
+                                // No action
                             }
+
+                            is PswBaleLookupState.Loading -> {
+                                // Live availability check in progress
+                            }
+
                             is PswBaleLookupState.Found -> {
                                 viewModel.resetBaleLookup()
                                 onBaleFound(state.info)
                             }
+
                             is PswBaleLookupState.NotFound -> {
                                 viewModel.resetBaleLookup()
                                 onBaleNotFound()
                             }
+
+                            is PswBaleLookupState.Error -> {
+                                viewModel.resetBaleLookup()
+                                showError(
+                                    "Bale Not Available",
+                                    state.message
+                                ) {
+                                    clearFields()
+                                }
+                            }
+
                             is PswBaleLookupState.Existing -> {
                                 viewModel.resetBaleLookup()
                                 onBaleAlreadyScanned(state.detail)
                             }
+
                             is PswBaleLookupState.InOtherShipment -> {
                                 viewModel.resetBaleLookup()
-                                showError("Bale Not Available", "Bale Dispatched in some other header") {
+                                showError(
+                                    "Bale Not Available",
+                                    "Bale Dispatched in some other header"
+                                ) {
                                     clearFields()
                                 }
                             }
@@ -387,6 +418,7 @@ class PSWDispatchDetails : AppCompatActivity() {
                     }
                 }
 
+                // Observe PSW shipment completion from another device
                 launch {
                     SyncEvents.pswShipmentCompleted.collect { completed ->
 
@@ -406,6 +438,7 @@ class PSWDispatchDetails : AppCompatActivity() {
                     }
                 }
 
+                // Observe PSW dispatch detail count
                 launch {
                     viewModel.details.collect { list ->
 
@@ -417,7 +450,7 @@ class PSWDispatchDetails : AppCompatActivity() {
 
                         val text = SpannableStringBuilder(total)
 
-                        // total count -> green
+                        // Total count -> green
                         text.setSpan(
                             ForegroundColorSpan(COLOR_COUNT_OK),
                             0,
@@ -425,10 +458,12 @@ class PSWDispatchDetails : AppCompatActivity() {
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                         )
 
-                        // not uploaded yet -> red
+                        // Pending count -> red
                         if (pending > 0) {
                             val start = text.length
+
                             text.append(" ($pending pending)")
+
                             text.setSpan(
                                 ForegroundColorSpan(COLOR_COUNT_PENDING),
                                 start,
@@ -501,7 +536,7 @@ class PSWDispatchDetails : AppCompatActivity() {
         edtBaleNo.error = null
 
         // this shipment -> other shipment -> stock table (answer comes in observeViewModel)
-        viewModel.lookupPswBale(bale, shipmentNo)
+        viewModel.lookupPswBale(baleNo = bale, shipmentNo = shipmentNo, orgCode = orgCode)
     }
 
     private fun startBarcodeScan() {
@@ -569,19 +604,6 @@ class PSWDispatchDetails : AppCompatActivity() {
     }
 
     private fun onBaleFound(info: BaleInfo) {
-
-        // bale must be available in this organization (old: status Y, process N, same org)
-        val available =
-            info.status == "Y" &&
-                    info.processStatus == "N" &&
-                    info.currentOrgnCode == orgCode
-
-        if (!available) {
-            showError("Bale Not Available", "Bale in some other process") {
-                clearFields()
-            }
-            return
-        }
 
         val marked = info.markedWeight.toDoubleOrNull()
 
@@ -856,13 +878,13 @@ class PSWDispatchDetails : AppCompatActivity() {
         }
 
         // already on the server: there is no delete API yet
-        if (existing.syncStatus == PSWDispatchDetailEntity.SYNC_SUCCESS) {
+        /*if (existing.syncStatus == PSWDispatchDetailEntity.SYNC_SUCCESS) {
             showError(
                 "Already Uploaded",
                 "This bale is already uploaded to the server.\nDelete is not available yet."
             )
             return
-        }
+        }*/
 
         DeleteConfirmDialog(
             activity = this,
@@ -870,10 +892,32 @@ class PSWDispatchDetails : AppCompatActivity() {
             highlight = bale,
             message = "This bale will be removed from this shipment.\nThis action cannot be undone."
         ) {
-            viewModel.deletePswDetail(existing) {
-                toast("Deleted Successfully")
-                clearFields()
-            }
+            viewModel.deletePswDetail(
+                detail = existing,
+                onDeleted = {
+                    runOnUiThread {
+                        CompletionDialog(
+                            activity = this,
+                            title = "Successfully Deleted",
+                            message = "Bale deleted successfully.",
+                            status = CompletionStatus.SUCCESS
+                        ) {
+                            clearFields()
+                            viewModel.loadPswDetails(shipmentNo)
+                        }.show()
+                    }
+                },
+                onError = { message ->
+                    runOnUiThread {
+                        CompletionDialog(
+                            activity = this,
+                            title = "Delete Failed",
+                            message = message,
+                            status = CompletionStatus.ERROR
+                        ).show()
+                    }
+                }
+            )
         }.show()
     }
 

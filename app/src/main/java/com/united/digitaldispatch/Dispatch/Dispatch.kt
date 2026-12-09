@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import com.united.digitaldispatch.utils.CompletionDialog
+import com.united.digitaldispatch.utils.CompletionStatus
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageView
@@ -19,6 +21,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
 import com.united.digitaldispatch.Apiservice.network.ApiClient
 import com.united.digitaldispatch.Apiservice.repository.MasterDataRepository
+import com.united.digitaldispatch.Apiservice.viewmodel.DeleteHeaderState
 import com.united.digitaldispatch.Apiservice.viewmodel.DispatchViewModel
 import com.united.digitaldispatch.Apiservice.viewmodel.DispatchViewModelFactory
 import com.united.digitaldispatch.Apiservice.viewmodel.SyncHeadersState
@@ -67,6 +70,8 @@ class Dispatch : AppCompatActivity() {
     private var allHeaders: List<DispatchHeaderEntity> = emptyList()
     private var animateNextSubmit = true
 
+    private var deletingShipmentNo: String? = null
+
     private val viewModel: DispatchViewModel by viewModels {
         DispatchViewModelFactory(
             MasterDataRepository(
@@ -92,7 +97,7 @@ class Dispatch : AppCompatActivity() {
         setupSearch()
         setupClickListeners()
         observeHeaders()
-        //observeDelete()
+        observeDelete()
         observeSync()
     }
 
@@ -201,10 +206,10 @@ class Dispatch : AppCompatActivity() {
         }
     }
 
-/*    private fun observeDelete() {
+
+    private fun observeDelete() {
 
         lifecycleScope.launch {
-
             repeatOnLifecycle(Lifecycle.State.STARTED) {
 
                 viewModel.deleteHeaderState.collect { state ->
@@ -212,6 +217,7 @@ class Dispatch : AppCompatActivity() {
                     when (state) {
 
                         is DeleteHeaderState.Idle -> {
+                            // No action
                         }
 
                         is DeleteHeaderState.Loading -> {
@@ -219,22 +225,51 @@ class Dispatch : AppCompatActivity() {
                         }
 
                         is DeleteHeaderState.Success -> {
+
                             loader.dismiss()
-                            Toast.makeText(this@Dispatch, state.message, Toast.LENGTH_SHORT).show()
+
+                            val shipmentNo = deletingShipmentNo
+
+                            CompletionDialog(
+                                activity = this@Dispatch,
+                                title = "Shipment Deleted!",
+                                message = state.message,
+                                detail = shipmentNo,
+                                buttonText = "Done",
+                                status = CompletionStatus.SUCCESS
+                            ).show()
+
+                            deletingShipmentNo = null
+
                             viewModel.resetDeleteHeaderState()
+
+                            // Refresh the list after successful deletion
                             viewModel.loadLocalHeaders()
                         }
 
                         is DeleteHeaderState.Error -> {
+
                             loader.dismiss()
-                            Toast.makeText(this@Dispatch, state.message, Toast.LENGTH_LONG).show()
+
+                            CompletionDialog(
+                                activity = this@Dispatch,
+                                title = "Unable to Delete!",
+                                message = state.message,
+                                detail = deletingShipmentNo,
+                                buttonText = "OK",
+                                status = CompletionStatus.ERROR
+                            ).show()
+
+                            deletingShipmentNo = null
+
                             viewModel.resetDeleteHeaderState()
                         }
                     }
                 }
             }
         }
-    }*/
+    }
+
 
     // -------------------------------------------------
     // REFRESH FROM SERVER (after a header was created)
@@ -303,7 +338,8 @@ class Dispatch : AppCompatActivity() {
             highlight = header.shipmentNo,
             message = "This shipment will be deleted.\nThis action cannot be undone."
         ) {
-            //viewModel.deleteDispatchHeader(header.shipmentNo)
+            deletingShipmentNo = header.shipmentNo
+            viewModel.deleteDispatchHeader(header.shipmentNo)
         }.show()
     }
 

@@ -1,7 +1,9 @@
+
 package com.united.digitaldispatch.utils
 
 import android.app.Activity
 import android.app.Dialog
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.View
@@ -13,16 +15,11 @@ import android.view.animation.OvershootInterpolator
 import android.widget.TextView
 import com.united.digitaldispatch.R
 
-/**
- * Animated completion dialog, one for every module.
- *
- * title         -> heading ("Dispatch Completed", "Receipt Completed" ...)
- * message       -> one line under the heading
- * detail        -> optional green chip (shipment / receipt number)
- * buttonText    -> text of the green button
- * autoDismissMs -> > 0 closes it by itself and calls onDone
- * onDone        -> called after the dialog has animated out
- */
+enum class CompletionStatus {
+    SUCCESS,
+    ERROR
+}
+
 class CompletionDialog(
     private val activity: Activity,
     private val title: String,
@@ -30,6 +27,7 @@ class CompletionDialog(
     private val detail: String? = null,
     private val buttonText: String = "OK",
     private val autoDismissMs: Long = 0L,
+    private val status: CompletionStatus = CompletionStatus.SUCCESS,
     private val onDone: () -> Unit = {}
 ) {
 
@@ -38,6 +36,7 @@ class CompletionDialog(
         if (activity.isFinishing || activity.isDestroyed) return
 
         val dialog = Dialog(activity)
+
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setCancelable(false)
         dialog.setContentView(R.layout.dialog_complete)
@@ -52,54 +51,124 @@ class CompletionDialog(
             setDimAmount(0.65f)
         }
 
+        // Views
         val card = dialog.findViewById<View>(R.id.completeCard)
-        val check = dialog.findViewById<CompleteCheckView>(R.id.completeCheck)
-        val txtTitle = dialog.findViewById<TextView>(R.id.txtCompleteTitle)
-        val txtMessage = dialog.findViewById<TextView>(R.id.txtCompleteMessage)
-        val txtDetail = dialog.findViewById<TextView>(R.id.txtCompleteDetail)
-        val btn = dialog.findViewById<TextView>(R.id.txtCompleteOk)
 
+        val check = dialog.findViewById<CompleteCheckView>(
+            R.id.completeCheck
+        )
+
+        val error = dialog.findViewById<CompleteErrorView>(
+            R.id.completeError
+        )
+
+        val txtTitle = dialog.findViewById<TextView>(
+            R.id.txtCompleteTitle
+        )
+
+        val txtMessage = dialog.findViewById<TextView>(
+            R.id.txtCompleteMessage
+        )
+
+        val txtDetail = dialog.findViewById<TextView>(
+            R.id.txtCompleteDetail
+        )
+
+        val btn = dialog.findViewById<TextView>(
+            R.id.txtCompleteOk
+        )
+
+        // Colors based on status
+        val accentColor = when (status) {
+            CompletionStatus.SUCCESS -> Color.rgb(46, 125, 50)
+            CompletionStatus.ERROR -> Color.rgb(211, 47, 47)
+        }
+
+        val titleColor = when (status) {
+            CompletionStatus.SUCCESS -> Color.rgb(31, 45, 38)
+            CompletionStatus.ERROR -> Color.rgb(183, 28, 28)
+        }
+
+        // Set content
         txtTitle.text = title
         txtMessage.text = message
         btn.text = buttonText
 
+        txtTitle.setTextColor(titleColor)
+
+        // Select animation
+        when (status) {
+            CompletionStatus.SUCCESS -> {
+                check.visibility = View.VISIBLE
+                error.visibility = View.GONE
+            }
+
+            CompletionStatus.ERROR -> {
+                check.visibility = View.GONE
+                error.visibility = View.VISIBLE
+            }
+        }
+
+        // Optional detail chip
         val hasDetail = !detail.isNullOrBlank()
+
         if (hasDetail) {
             txtDetail.text = detail
             txtDetail.visibility = View.VISIBLE
+            txtDetail.backgroundTintList =
+                ColorStateList.valueOf(
+                    if (status == CompletionStatus.SUCCESS) {
+                        Color.rgb(232, 245, 233)
+                    } else {
+                        Color.rgb(255, 235, 238)
+                    }
+                )
+            txtDetail.setTextColor(accentColor)
+        } else {
+            txtDetail.visibility = View.GONE
         }
 
-        // ---- initial state ----
+        // Button color
+        btn.backgroundTintList =
+            ColorStateList.valueOf(accentColor)
+
+        // Initial animation state
         val slide = 420f
+
         card.alpha = 0f
         card.translationY = slide
 
         btn.scaleX = 0.85f
         btn.scaleY = 0.85f
 
-        // ---- close (single use) ----
+        // Close dialog only once
         var handled = false
 
         fun close() {
             if (handled) return
             handled = true
+
             card.animate()
                 .translationY(slide * 0.6f)
                 .alpha(0f)
                 .setDuration(220)
                 .setInterpolator(AccelerateInterpolator())
                 .withEndAction {
-                    if (dialog.isShowing) dialog.dismiss()
+                    if (dialog.isShowing) {
+                        dialog.dismiss()
+                    }
                     onDone()
                 }
                 .start()
         }
 
-        btn.setOnClickListener { close() }
+        btn.setOnClickListener {
+            close()
+        }
 
         dialog.show()
 
-        // ---- step 1: card slides up with a soft bounce ----
+        // Step 1: Card slides up
         card.animate()
             .translationY(0f)
             .alpha(1f)
@@ -107,9 +176,10 @@ class CompletionDialog(
             .setInterpolator(OvershootInterpolator(0.9f))
             .start()
 
-        // ---- step 2: tick animation, then text rises line by line ----
+        // Step 2: Start the selected icon animation
         card.postDelayed({
-            check.start {
+
+            val animationEnd: () -> Unit = {
 
                 val lines = buildList {
                     add(txtTitle)
@@ -118,19 +188,24 @@ class CompletionDialog(
                 }
 
                 var delay = 0L
-                lines.forEach { v ->
-                    v.translationY = 26f
-                    v.animate()
+
+                // Step 3: Text appears line by line
+                lines.forEach { view ->
+
+                    view.translationY = 26f
+
+                    view.animate()
                         .alpha(1f)
                         .translationY(0f)
                         .setStartDelay(delay)
                         .setDuration(280)
                         .setInterpolator(DecelerateInterpolator())
                         .start()
+
                     delay += 100L
                 }
 
-                // ---- step 3: button bounces in last ----
+                // Step 4: Button appears last
                 btn.animate()
                     .alpha(1f)
                     .scaleX(1f)
@@ -140,10 +215,29 @@ class CompletionDialog(
                     .setInterpolator(OvershootInterpolator(2.4f))
                     .start()
 
+                // Optional auto dismiss
                 if (autoDismissMs > 0) {
-                    btn.postDelayed({ close() }, delay + 40 + 380 + autoDismissMs)
+                    btn.postDelayed(
+                        { close() },
+                        delay + 40 + 380 + autoDismissMs
+                    )
                 }
             }
+
+            when (status) {
+                CompletionStatus.SUCCESS -> {
+                    check.start {
+                        animationEnd()
+                    }
+                }
+
+                CompletionStatus.ERROR -> {
+                    error.start {
+                        animationEnd()
+                    }
+                }
+            }
+
         }, 200)
     }
 }

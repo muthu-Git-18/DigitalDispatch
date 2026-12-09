@@ -12,6 +12,8 @@ import com.united.digitaldispatch.Login.models.MasterDataResponse
 import com.united.digitaldispatch.PSWReceipt.models.PSWReceiptCompleteRequest
 import com.united.digitaldispatch.PSWReceipt.models.PSWReceiptCompleteResponse
 import com.united.digitaldispatch.Login.models.StockResponse
+import com.united.digitaldispatch.Dispatch.models.DeleteShipmentRequest
+import com.united.digitaldispatch.Dispatch.models.DeleteShipmentResponse
 import com.united.digitaldispatch.Login.models.TruckMasterResponse
 import com.united.digitaldispatch.PSWDispatch.models.CreatePSWDispatchHeaderRequest
 import com.united.digitaldispatch.PSWDispatch.models.PSWDispatchHeaderListResponse
@@ -26,12 +28,17 @@ import com.united.digitaldispatch.PSWReceipt.models.PswReceiptUploadRequest
 import com.united.digitaldispatch.PSWReceipt.models.PswReceiptUploadResponse
 import com.united.digitaldispatch.Receipt.models.ReceiptCompleteRequest
 import com.united.digitaldispatch.Receipt.models.ReceiptCompleteResponse
+import com.united.digitaldispatch.Dispatch.models.CheckBaleStockAvailabilityRequest
+import com.united.digitaldispatch.Dispatch.models.CheckBaleStockAvailabilityResponse
+import com.united.digitaldispatch.Dispatch.models.DeleteDispatchBaleResponse
 import okhttp3.ResponseBody
 
 
 import retrofit2.Response
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.HTTP
 import retrofit2.http.POST
 import retrofit2.http.Query
 
@@ -84,6 +91,12 @@ interface ApiService {
         @Body request: DispatchUploadRequest
     ): Response<DispatchUploadResponse>
 
+    // Check live bale availability before Dispatch entry
+    @POST("Master/check-bale-stock-availability")
+    suspend fun checkBaleStockAvailability(
+        @Body request: CheckBaleStockAvailabilityRequest
+    ): Response<CheckBaleStockAvailabilityResponse>
+
     /** return sync - full url is passed in (see DISPATCH_CHANGES_URL in the repository) */
     @GET("Dispatch/sync-dispatch-changes")
     suspend fun getDispatchChanges(
@@ -98,7 +111,12 @@ interface ApiService {
     ): Response<CompleteDispatchResponse>
 
 
-
+    @DELETE("PSW_Dispatch/delete-dispatch-bale")
+    suspend fun deleteDispatchBale(
+        @Query("gpilBaleNumber") gpilBaleNumber: String,
+        @Query("shipmentNo") shipmentNo: String,
+        @Query("senderOrgnCode") senderOrgnCode: String
+    ): Response<DeleteDispatchBaleResponse>
 
    ////////////////////////////////Dispatch Over ----PSW Dispatch Starts Here-----/////////////////////////
 
@@ -190,5 +208,10 @@ interface ApiService {
     suspend fun completePSWReceipt(
         @Body request: PSWReceiptCompleteRequest
     ): Response<PSWReceiptCompleteResponse>
+
+    @DELETE("PSW_Dispatch/delete-shipment")
+    suspend fun deleteShipment(
+        @Query("shipmentNo") shipmentNo: String
+    ): Response<DeleteShipmentResponse>
 
 }
