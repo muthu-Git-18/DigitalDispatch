@@ -11,6 +11,8 @@ import com.united.digitaldispatch.PSWDispatch.PSWDispatchDetails
 import com.united.digitaldispatch.data.local.dao.DispatchDetailDao
 import com.united.digitaldispatch.data.local.dao.DispatchHeaderDao
 import com.united.digitaldispatch.data.local.dao.DispatchSyncStateDao
+import com.united.digitaldispatch.data.local.dao.GTDDispatchDao
+import com.united.digitaldispatch.data.local.dao.GTDTransferDao
 import com.united.digitaldispatch.data.local.dao.ItemMasterDao
 import com.united.digitaldispatch.data.local.dao.OrganizationDao
 import com.united.digitaldispatch.data.local.dao.PswDispatchDetailDao
@@ -35,8 +37,8 @@ import com.united.digitaldispatch.data.local.entity.ReceiptHeaderEntity
 import com.united.digitaldispatch.data.local.dao.PswReceiptDetailDao
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
+import com.united.digitaldispatch.data.local.entity.GtdGradeTransferHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
-import com.united.digitaldispatch.data.local.entity.GtdTransferHeaderEntity
 import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
 
 @Database(
@@ -55,11 +57,8 @@ import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
                 ReceiptDetailEntity::class,
                 PswReceiptHeaderEntity::class,
                 PswReceiptDetailEntity::class,
-                GtdTransferHeaderEntity::class,
-                GtdTransferDetailEntity::class,
                 GtdDispatchHeaderEntity::class,
-                GtdDispatchDetailEntity::class
-
+                GtdGradeTransferHeaderEntity::class
                ],
     version = 4,
     exportSchema = false
@@ -91,6 +90,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun pswReceiptHeaderDao(): PswReceiptHeaderDao
 
     abstract fun pswReceiptDetailDao(): PswReceiptDetailDao
+
+    abstract fun gtdDispatchDao(): GTDDispatchDao
+    abstract fun gtdTransferDao(): GTDTransferDao
 
     companion object {
         @Volatile

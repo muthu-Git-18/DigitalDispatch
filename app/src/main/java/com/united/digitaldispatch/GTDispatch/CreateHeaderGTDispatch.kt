@@ -3,218 +3,842 @@ package com.united.digitaldispatch.GTDispatch
 import android.os.Bundle
 import android.text.InputFilter
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.RadioButton
-import android.widget.Spinner
+import android.widget.RadioGroup
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatButton
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.united.digitaldispatch.Apiservice.network.ApiClient
+import com.united.digitaldispatch.Apiservice.repository.MasterDataRepository
+import com.united.digitaldispatch.Apiservice.viewmodel.DispatchViewModel
+import com.united.digitaldispatch.Apiservice.viewmodel.DispatchViewModelFactory
+import com.united.digitaldispatch.Apiservice.viewmodel.GtdViewModelFactory
+import com.united.digitaldispatch.Apiservice.viewmodel.ReceiverOrganizationsState
+import com.united.digitaldispatch.Apiservice.viewmodel.TruckMasterState
+import com.united.digitaldispatch.GTDispatch.models.GtdInsertRequest
+import com.united.digitaldispatch.GTDispatch.repository.GtdRepository
+import com.united.digitaldispatch.GTDispatch.viewmodel.GtdEvent
+import com.united.digitaldispatch.GTDispatch.viewmodel.GtdViewModel
 import com.united.digitaldispatch.R
+import com.united.digitaldispatch.data.local.AppDatabase
+import com.united.digitaldispatch.data.local.entity.OrganizationEntity
+import com.united.digitaldispatch.data.local.entity.TransporterEntity
+import com.united.digitaldispatch.data.local.entity.TruckMasterEntity
+import com.united.digitaldispatch.utils.AppLoader
+import com.united.digitaldispatch.utils.AppSuccessDialog
+import com.united.digitaldispatch.utils.ConfirmDispatchDialog
+import com.united.digitaldispatch.utils.SearchableSpinnerDialog
+import com.united.digitaldispatch.utils.SessionManager
+import com.united.digitaldispatch.utils.TimeUtils
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.regex.Pattern
+import java.util.concurrent.Executors
 
 class CreateHeaderGTDispatch : AppCompatActivity() {
 
-    // Views
-    private lateinit var txtTitle: TextView
-    private lateinit var txtOrgCode: TextView
-    private lateinit var txtDate: TextView
+    private companion object {
+        // Old GTD app limits
+        const val MAX_FREIGHT_PER_KG = 15.0
+        const val MAX_FREIGHT_PER_TRUCK = 75000.0
+    }
+
+    // -------------------------------------------------
+    // SESSION / DATABASE
+    // -------------------------------------------------
+
+    private lateinit var sessionManager: SessionManager
+    private lateinit var db: AppDatabase
+
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    private val loader by lazy { AppLoader(this) }
+
+    // -------------------------------------------------
+    // VIEWS
+    // -------------------------------------------------
+
+    private lateinit var btnBack: ImageView
+    private lateinit var btnSave: AppCompatButton
+    private lateinit var btnClear: AppCompatButton
+
     private lateinit var txtSenderOrg: TextView
-    private lateinit var rb20: RadioButton
-    private lateinit var rb100: RadioButton
-    private lateinit var spRecOrg: Spinner
-    private lateinit var spTransporter: Spinner
-    private lateinit var spTruckType: Spinner
+    private lateinit var tvReceiverOrg: TextView
+    private lateinit var tvTruckType: TextView
+    private lateinit var tvFreightUnit: TextView
+    private lateinit var tvTransporter: TextView
+
+    private lateinit var rgWeighment: RadioGroup
+    private lateinit var rb20Weighment: RadioButton
+    private lateinit var rb100Weighment: RadioButton
+
     private lateinit var edtTruckNo: EditText
     private lateinit var edtRcNo: EditText
     private lateinit var edtDriverName: EditText
     private lateinit var edtDriverLicense: EditText
-    private lateinit var edtFreight: EditText
+    private lateinit var edtMobileNumber: EditText
+    private lateinit var edtFreightCharges: EditText
 
-    // State
-    private var senderOrg = ""
-    private var orgType = ""
-    private var receiverOrgCode = ""      // "" until a real org is picked (position 0 = "Select")
-    private var transporterCode = ""
-    private var weighmentType = ""        // TWT / HND
-    private var uom = "KG"                // "TRUCK" when a truck type gives the freight, "KG" for Others
+    // -------------------------------------------------
+    // DATA
+    // -------------------------------------------------
 
-    // TODO: fill these from your master data / ViewModel (position 0 = "Select ...")
-    private var recOrgCodes: List<String> = listOf("")
-    private var transporterCodes: List<String> = listOf("")
-    private var truckTypeNames: List<String> = listOf("Select Type of Truck", "Others")
-    private var truckTypeFreight: Map<String, Double> = emptyMap() // truckType -> freight from truck master
+    private var allOrganizations: List<OrganizationEntity> = emptyList()
+    private var receiverOrganizations: List<String> = emptyList()
+    private var selectedSenderOrganization: OrganizationEntity? = null
+    private var selectedReceiverOrganization: String? = null
 
-    private val shipmentFormat = SimpleDateFormat("yyMMddHHmmss", Locale.getDefault())
-    private val senderDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-    private val headerDateFormat = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
+    private var transporters: List<TransporterEntity> = emptyList()
+    private var selectedTransporter: TransporterEntity? = null
+
+    private var truckMasterList: List<TruckMasterEntity> = emptyList()
+    private var truckTypeList: List<String> = emptyList()
+    private var selectedTruckType: String? = null
+
+    // -------------------------------------------------
+    // VIEWMODELS
+    // Masters (receiver orgs, truck master) reuse DispatchViewModel,
+    // the GTD header create/save uses the new GtdViewModel.
+    // -------------------------------------------------
+
+    private val masterViewModel: DispatchViewModel by viewModels {
+        DispatchViewModelFactory(
+            MasterDataRepository(
+                ApiClient.instance,
+                AppDatabase.getInstance(applicationContext)
+            )
+        )
+    }
+
+    private val gtdViewModel: GtdViewModel by viewModels {
+        val database = AppDatabase.getInstance(applicationContext)
+        GtdViewModelFactory(
+            GtdRepository(
+                ApiClient.instance,
+                database,
+                database.gtdDispatchDao(),
+                database.gtdTransferDao()
+            )
+        )
+    }
+
+    // -------------------------------------------------
+    // ON CREATE
+    // -------------------------------------------------
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContentView(R.layout.activity_create_header_gtdispatch)
+
+        sessionManager = SessionManager(this)
+
+        findViewById<TextView>(R.id.txt_org_code).text =
+            sessionManager.getOrganizationCode().orEmpty()
+
+        findViewById<TextView>(R.id.txt_date).text =
+            SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date())
+
+        db = AppDatabase.getInstance(applicationContext)
+
         initViews()
-        setupHeader()
-        setupInputs()
-        setupSpinners()
-        setupListeners()
+        setupClickListeners()
+        setupReceiverOrganizationDropdown()
+        setupTruckTypeDropdown()
+        setupTransporterDropdown()
+        loadOrganizations()
+        loadTransporters()
+        observeViewModels()
+
+        masterViewModel.loadReceiverOrganizations()
     }
 
+    // -------------------------------------------------
+    // INITIALIZE VIEWS
+    // -------------------------------------------------
+
     private fun initViews() {
-        txtTitle = findViewById(R.id.txt_title)
-        txtOrgCode = findViewById(R.id.txt_org_code)
-        txtDate = findViewById(R.id.txt_date)
+
+        btnBack = findViewById(R.id.btn_back)
+        btnSave = findViewById(R.id.btnSave)
+        btnClear = findViewById(R.id.btnClear)
+
         txtSenderOrg = findViewById(R.id.txtSenderOrg)
-        rb20 = findViewById(R.id.rb20Weighment)
-        rb100 = findViewById(R.id.rb100Weighment)
-        spRecOrg = findViewById(R.id.spRecOrg)
-        spTransporter = findViewById(R.id.spTransporterName)
-        spTruckType = findViewById(R.id.spTypeofTruck)
+        tvReceiverOrg = findViewById(R.id.tvReceiverOrg)
+        tvTruckType = findViewById(R.id.tvTruckType)
+        tvFreightUnit = findViewById(R.id.tvFreightUnit)
+        tvTransporter = findViewById(R.id.tvTransporter)
+
+        rgWeighment = findViewById(R.id.rgWeighment)
+        rb20Weighment = findViewById(R.id.rb20Weighment)
+        rb100Weighment = findViewById(R.id.rb100Weighment)
+
         edtTruckNo = findViewById(R.id.edtTruckNo)
         edtRcNo = findViewById(R.id.edtRcNo)
         edtDriverName = findViewById(R.id.edtDriverName)
         edtDriverLicense = findViewById(R.id.edtDriverLicense)
-        edtFreight = findViewById(R.id.edtFreightCharges)
-    }
+        edtMobileNumber = findViewById(R.id.edtMobileNum)      // must come BEFORE setupFieldFlow()
+        edtFreightCharges = findViewById(R.id.edtFreightCharges)
 
-    private fun setupHeader() {
-        // TODO: take from your SessionManager the same way CreateHeaderDispatch does
-        senderOrg = ""   // session org code
-        orgType = ""     // session org type
-        txtTitle.text = "GT Dispatch ($orgType)"
-        txtOrgCode.text = senderOrg
-        txtSenderOrg.text = senderOrg
-        txtDate.text = headerDateFormat.format(Date())
-    }
-
-    private fun setupInputs() {
-        // Old rules: all caps, same lengths as the old layout
+        // Old GTD rule: all caps + max 20 chars (freight max 8)
         val caps = InputFilter.AllCaps()
-        edtTruckNo.filters = arrayOf(caps, InputFilter.LengthFilter(20))
-        edtRcNo.filters = arrayOf(caps, InputFilter.LengthFilter(20))
-        edtDriverName.filters = arrayOf(caps, InputFilter.LengthFilter(20))
-        edtDriverLicense.filters = arrayOf(caps, InputFilter.LengthFilter(20))
-        edtFreight.filters = arrayOf(InputFilter.LengthFilter(8))
+        val max20 = InputFilter.LengthFilter(20)
+        edtTruckNo.filters = arrayOf(caps, max20)
+        edtRcNo.filters = arrayOf(caps, max20)
+        edtDriverName.filters = arrayOf(caps, max20)
+        edtDriverLicense.filters = arrayOf(caps, max20)
+        edtFreightCharges.filters = arrayOf(InputFilter.LengthFilter(8))
+
+        // only after all views are assigned
+        setupFieldFlow()
+        setDetailFieldsEnabled(false)
+        loadSenderOrganization()
     }
 
-    private fun setupSpinners() {
-        spRecOrg.adapter = simpleAdapter(listOf("Select Recieve Org")) // TODO: real org labels
-        spTransporter.adapter = simpleAdapter(listOf("Select Transporter Name")) // TODO
-        spTruckType.adapter = simpleAdapter(truckTypeNames)
+    // -------------------------------------------------
+    // CLICK LISTENERS
+    // -------------------------------------------------
 
-        spRecOrg.onItemSelectedListener = onSelected { pos ->
-            receiverOrgCode = if (pos == 0) "" else recOrgCodes.getOrElse(pos) { "" }
-        }
-        spTransporter.onItemSelectedListener = onSelected { pos ->
-            transporterCode = if (pos == 0) "" else transporterCodes.getOrElse(pos) { "" }
-        }
-        spTruckType.onItemSelectedListener = onSelected { pos -> onTruckTypeChanged(pos) }
+    private fun setupClickListeners() {
+        btnBack.setOnClickListener { finish() }
+        btnSave.setOnClickListener { onSaveClicked() }
+        btnClear.setOnClickListener { clearForm() }
     }
 
-    private fun onTruckTypeChanged(pos: Int) {
-        val name = truckTypeNames.getOrNull(pos).orEmpty()
-        when {
-            pos == 0 -> {
-                edtFreight.setText(""); edtFreight.isEnabled = false; uom = "KG"
+    // -------------------------------------------------
+    // FIELD FLOW / KEYBOARD
+    // -------------------------------------------------
+
+    private fun setupFieldFlow() {
+
+        edtTruckNo.imeOptions = EditorInfo.IME_ACTION_NEXT
+        edtRcNo.imeOptions = EditorInfo.IME_ACTION_NEXT
+        edtDriverName.imeOptions = EditorInfo.IME_ACTION_NEXT
+        edtDriverLicense.imeOptions = EditorInfo.IME_ACTION_DONE
+        edtMobileNumber.imeOptions = EditorInfo.IME_ACTION_DONE
+
+        edtTruckNo.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_NEXT) {
+                edtRcNo.requestFocus(); true
+            } else false
+        }
+
+        edtRcNo.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_NEXT) {
+                edtDriverName.requestFocus(); true
+            } else false
+        }
+
+        edtDriverName.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_NEXT) {
+                edtDriverLicense.requestFocus(); true
+            } else false
+        }
+
+        edtDriverLicense.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                edtMobileNumber.requestFocus(); true
+            } else false
+        }
+
+        edtMobileNumber.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                hideKeyboard(v)
+                showTransporterDialog()
+                true
+            } else false
+        }
+    }
+
+    private fun setDetailFieldsEnabled(enabled: Boolean) {
+        edtTruckNo.isEnabled = enabled
+        edtRcNo.isEnabled = enabled
+        edtDriverName.isEnabled = enabled
+        edtDriverLicense.isEnabled = enabled
+        edtMobileNumber.isEnabled = enabled
+    }
+
+    private fun focusAndShowKeyboard(view: EditText) {
+        view.postDelayed({
+            view.requestFocus()
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+        }, 250)
+    }
+
+    private fun hideKeyboard(view: View) {
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(view.windowToken, 0)
+    }
+
+    // -------------------------------------------------
+    // LOAD ORGANIZATIONS / SENDER
+    // -------------------------------------------------
+
+    private fun loadOrganizations() {
+        ioExecutor.execute {
+            val organizations = db.organizationDao().getAllOrganizations()
+            runOnUiThread {
+                allOrganizations = organizations
+                if (allOrganizations.isEmpty()) {
+                    showToast("No organizations synced yet")
+                }
             }
-            name.equals("Others", true) -> {          // manual freight, per KG
-                edtFreight.setText(""); edtFreight.isEnabled = true; uom = "KG"
+        }
+    }
+
+    private fun loadSenderOrganization() {
+
+        val organizationCode = sessionManager.getOrganizationCode()
+
+        if (organizationCode.isNullOrBlank()) {
+            showToast("Organization not found in session")
+            return
+        }
+
+        ioExecutor.execute {
+            val organization = db.organizationDao().getByCode(organizationCode)
+
+            runOnUiThread {
+                selectedSenderOrganization = organization
+
+                txtSenderOrg.text = if (organization != null) {
+                    "${organization.organizationCode} - ${organization.organizationName ?: ""}"
+                } else {
+                    organizationCode
+                }
             }
-            else -> {                                  // freight from truck master, per TRUCK
-                edtFreight.setText(truckTypeFreight[name]?.toString().orEmpty())
-                edtFreight.isEnabled = false
-                uom = "TRUCK"
+        }
+    }
+
+    // -------------------------------------------------
+    // RECEIVER ORGANIZATION
+    // -------------------------------------------------
+
+    private fun setupReceiverOrganizationDropdown() {
+
+        findViewById<View>(R.id.dropdownReceiverOrg).setOnClickListener {
+
+            // Weighment type must be chosen first
+            if (getSelectedWeighmentType() == null) {
+                showToast("Please select weighment type first")
+                return@setOnClickListener
+            }
+
+            if (receiverOrganizations.isEmpty()) {
+                showToast("No receiver organizations available")
+                return@setOnClickListener
+            }
+
+            SearchableSpinnerDialog(
+                this,
+                "Select Receiver Organization",
+                receiverOrganizations
+            ) { which ->
+
+                val selected = receiverOrganizations[which]
+
+                // Sender and receiver must be different
+                val senderCode = selectedSenderOrganization?.organizationCode
+                if (senderCode != null && extractOrgCode(selected) == senderCode) {
+                    showToast("Change the receiver organization")
+                    return@SearchableSpinnerDialog
+                }
+
+                selectedReceiverOrganization = selected
+                tvReceiverOrg.text = selected
+
+                truckTypeList = emptyList()
+                truckMasterList = emptyList()
+                resetTruckTypeSelection()
+
+                loadTruckTypes()
+
+                setDetailFieldsEnabled(true)
+                focusAndShowKeyboard(edtTruckNo)
+
+            }.show()
+        }
+    }
+
+    // -------------------------------------------------
+    // TRANSPORTER
+    // -------------------------------------------------
+
+    private fun setupTransporterDropdown() {
+        findViewById<View>(R.id.dropdownTransporter).setOnClickListener {
+            showTransporterDialog()
+        }
+    }
+
+    private fun showTransporterDialog() {
+
+        if (selectedReceiverOrganization == null) {
+            showToast("Please select receiver organization first")
+            return
+        }
+
+        if (transporters.isEmpty()) {
+            showToast("No transporters available")
+            return
+        }
+
+        val names = transporters.map {
+            "${it.transporterCode} - ${it.transporterName ?: ""}"
+        }
+
+        SearchableSpinnerDialog(this, "Select Transporter", names) { which ->
+
+            selectedTransporter = transporters[which]
+            tvTransporter.text = names[which]
+
+            // next: truck type
+            tvTransporter.postDelayed({ showTruckTypeDialog() }, 250)
+
+        }.show()
+    }
+
+    private fun loadTransporters() {
+        ioExecutor.execute {
+            val list = db.transporterDao().getTransporters()
+            runOnUiThread { transporters = list }
+        }
+    }
+
+    // -------------------------------------------------
+    // TRUCK TYPE
+    // -------------------------------------------------
+
+    private fun setupTruckTypeDropdown() {
+        findViewById<View>(R.id.dropdownTruckType).setOnClickListener {
+            showTruckTypeDialog()
+        }
+    }
+
+    private fun showTruckTypeDialog() {
+
+        if (selectedReceiverOrganization == null) {
+            showToast("Please select receiver organization first")
+            return
+        }
+
+        if (truckTypeList.isEmpty()) {
+            showToast("No truck types available")
+            return
+        }
+
+        SearchableSpinnerDialog(this, "Select Type of Truck", truckTypeList) { which ->
+
+            val type = truckTypeList[which]
+
+            selectedTruckType = type
+            tvTruckType.text = type
+
+            applyFreightForTruckType(type)
+
+            if (isOthers(type)) {
+                focusAndShowKeyboard(edtFreightCharges)
+            } else {
+                hideKeyboard(edtFreightCharges)
+            }
+
+        }.show()
+    }
+
+    private fun loadTruckTypes() {
+
+        val sender = selectedSenderOrganization
+        val receiver = selectedReceiverOrganization
+
+        if (sender == null || receiver == null) return
+
+        val fromOrgn = "${sender.organizationCode}-${sender.organizationName ?: ""}"
+
+        masterViewModel.loadTruckTypes(
+            fromOrgn = fromOrgn,
+            toOrgn = receiver
+        )
+    }
+
+    private fun setTruckTypes(trucks: List<TruckMasterEntity>) {
+
+        val types = trucks
+            .mapNotNull { it.truckType }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toMutableList()
+
+        if (!types.contains("Others")) {
+            types.add("Others")
+        }
+
+        truckTypeList = types
+        resetTruckTypeSelection()
+    }
+
+    // -------------------------------------------------
+    // OBSERVERS
+    // -------------------------------------------------
+
+    private fun observeViewModels() {
+
+        lifecycleScope.launch {
+
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+
+                // ---- receiver organizations ----
+                launch {
+                    masterViewModel.receiverOrganizationsState.collect { state ->
+                        when (state) {
+                            is ReceiverOrganizationsState.Idle -> {}
+                            is ReceiverOrganizationsState.Loading -> {}
+                            is ReceiverOrganizationsState.Success ->
+                                receiverOrganizations = state.organizations
+                            is ReceiverOrganizationsState.Error -> {
+                                receiverOrganizations = emptyList()
+                                showToast(state.message)
+                            }
+                        }
+                    }
+                }
+
+                // ---- truck master ----
+                launch {
+                    masterViewModel.truckMasterState.collect { state ->
+                        when (state) {
+                            is TruckMasterState.Idle -> {}
+                            is TruckMasterState.Loading -> {}
+                            is TruckMasterState.Success -> {
+                                truckMasterList = state.trucks
+                                setTruckTypes(truckMasterList)
+                            }
+                            is TruckMasterState.Error -> {
+                                truckMasterList = emptyList()
+                                setTruckTypes(emptyList())
+                                showToast(state.message)
+                            }
+                        }
+                    }
+                }
+
+                // ---- GTD loading ----
+                launch {
+                    gtdViewModel.loading.collect { loading ->
+                        btnSave.isEnabled = !loading
+                        if (loading) loader.show("Creating GT Dispatch Header") else loader.dismiss()
+                    }
+                }
+
+                // ---- GTD events ----
+                launch {
+                    gtdViewModel.events.collect { event ->
+                        when (event) {
+                            is GtdEvent.HeaderCreated -> {
+                                loader.dismiss()
+                                showSuccessAndReturn(event.shipmentNo)
+                            }
+                            is GtdEvent.Error -> {
+                                loader.dismiss()
+                                showToast(event.message)
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
             }
         }
     }
 
-    private fun setupListeners() {
-        findViewById<ImageView>(R.id.btn_back).setOnClickListener { finish() }
-        findViewById<View>(R.id.btnClear).setOnClickListener { clearFields() }
-        findViewById<View>(R.id.btnSave).setOnClickListener { if (validate()) saveHeader() }
+    // -------------------------------------------------
+    // SUCCESS -> back to the GTD Dispatch list (it refreshes the headers)
+    // -------------------------------------------------
 
-        // The two weighment radios are not in a RadioGroup, so keep only one selected
-        rb20.setOnClickListener { rb20.isChecked = true; rb100.isChecked = false }
-        rb100.setOnClickListener { rb100.isChecked = true; rb20.isChecked = false }
+    private fun showSuccessAndReturn(shipmentNo: String) {
+        AppSuccessDialog(
+            activity = this,
+            message = "Header Created Successfully",
+            subMessage = if (shipmentNo.isNotBlank()) "Shipment No : $shipmentNo" else null
+        ) {
+            setResult(RESULT_OK)
+            finish()
+        }.show()
     }
 
-    // ---------- Validation (same order as the old screen) ----------
-    private fun validate(): Boolean {
-        weighmentType = when {
-            rb20.isChecked -> "TWT"
-            rb100.isChecked -> "HND"
-            else -> return fail("Weighment", "Please Select Weighment Type")
-        }
-        if (receiverOrgCode.isEmpty()) return fail("Receiver", "Select The Recieve Organization")
-        if (receiverOrgCode == senderOrg) return fail("Receiver", "Change The Reciver Organization")
+    // -------------------------------------------------
+    // FREIGHT
+    // -------------------------------------------------
 
-        if (edtTruckNo.text.isBlank()) return field(edtTruckNo, "Enter The Truck Number")
-        if (edtRcNo.text.isBlank()) return field(edtRcNo, "Enter The Rc Number")
-        if (edtDriverName.text.isBlank()) return field(edtDriverName, "Enter The Driver Name")
-        if (edtDriverLicense.text.isBlank()) return field(edtDriverLicense, "Enter The Driver License")
+    private fun isOthers(type: String?): Boolean =
+        type.equals("Others", ignoreCase = true)
 
-        if (transporterCode.isEmpty()) return fail("Transporter", "Select Transporter Name")
-        if (spTruckType.selectedItemPosition == 0) return fail("Truck Type", "Select Type of Truck")
-        if (edtFreight.text.isBlank()) return field(edtFreight, "Enter The Freight Charges")
+    private fun applyFreightForTruckType(type: String) {
 
-        return validateFreight()
-    }
+        if (isOthers(type)) {
+            // Manual entry -> UOM = KG
+            edtFreightCharges.setText("")
+            edtFreightCharges.isEnabled = true
+            tvFreightUnit.text = "/Kg"
+        } else {
+            // Truck based freight -> UOM = TRUCK
+            val freight = truckMasterList
+                .firstOrNull { it.truckType == type }
+                ?.freightValue
 
-    private fun validateFreight(): Boolean {
-        var text = edtFreight.text.toString()
-        if (text == ".") return field(edtFreight, "Please Enter valid Weight")
-        if (Pattern.matches("[.]\\d+", text)) text = "0$text"
-        else if (Pattern.matches("^[-+]?\\d+[.]", text)) text += "0"
-        edtFreight.setText(text)
-
-        val value = text.toDoubleOrNull() ?: return field(edtFreight, "Please enter valid input")
-        return when (uom) {
-            "KG" -> if (value > 15) field(edtFreight, "The Freight Charges Value Is Allowed Only Below 15") else true
-            else -> if (value > 75000) field(edtFreight, "Freight Per Truck Allowed Only Below 75000") else true
+            edtFreightCharges.setText(freight?.toString() ?: "")
+            edtFreightCharges.isEnabled = false
+            tvFreightUnit.text = "/Truck"
         }
     }
 
-    // ---------- Save ----------
-    private fun saveHeader() {
-        val now = Date()
-        val shipmentNo = senderOrg + receiverOrgCode + shipmentFormat.format(now)
-        val senderDate = senderDateFormat.format(now)
-        // TODO (when you share the API): build the request from
-        // shipmentNo, senderOrg, receiverOrgCode, senderDate, truckNo, rcNo, driverName,
-        // driverLicense, transporterCode, truck type, freight, uom, weighmentType
-        // old GTD extras: batchNo = senderOrg + "GT" + shipmentFormat(now), recipeCode "RE-CLASSIFICATION",
-        // reasoningCode "0", gTstatus "Y"; call ViewModel, show loader/success dialog, then close.
+    private fun resetTruckTypeSelection() {
+        selectedTruckType = null
+        tvTruckType.text = "Select Type of Truck"
+        edtFreightCharges.setText("")
+        edtFreightCharges.isEnabled = true
+        tvFreightUnit.text = "/Kg"
     }
 
-    private fun clearFields() {          // keeps sender org, like Dispatch
-        rb20.isChecked = false; rb100.isChecked = false
-        spRecOrg.setSelection(0); spTransporter.setSelection(0); spTruckType.setSelection(0)
-        edtTruckNo.setText(""); edtRcNo.setText("")
-        edtDriverName.setText(""); edtDriverLicense.setText(""); edtFreight.setText("")
-        weighmentType = ""; receiverOrgCode = ""; transporterCode = ""; uom = "KG"
+    // -------------------------------------------------
+    // HELPERS
+    // -------------------------------------------------
+
+    private fun getSelectedWeighmentType(): String? = when {
+        rb20Weighment.isChecked -> "TWT"
+        rb100Weighment.isChecked -> "HND"
+        else -> null
     }
 
-    // ---------- Helpers ----------
-    private fun field(edt: EditText, msg: String): Boolean {
-        edt.requestFocus(); edt.error = msg; return false
+    private fun extractOrgCode(display: String): String =
+        display.substringBefore("-").trim()
+
+    private fun isWarehouse(orgCode: String): Boolean =
+        allOrganizations
+            .firstOrNull { it.organizationCode == orgCode }
+            ?.organizationType
+            .equals("WH", ignoreCase = true)
+
+    private fun showToast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
-    private fun fail(title: String, message: String): Boolean {
-        showError(title, message); return false
+    private fun fieldError(field: EditText, message: String) {
+        field.error = message
+        field.requestFocus()
     }
 
-    private fun showError(title: String, message: String) {
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+    // -------------------------------------------------
+    // SAVE
+    // -------------------------------------------------
+
+    private fun onSaveClicked() {
+
+        val sender = selectedSenderOrganization
+            ?: return showToast("Sender organization not loaded")
+
+        val weighmentType = getSelectedWeighmentType()
+            ?: return showToast("Please select weighment type")
+
+        val receiverDisplay = selectedReceiverOrganization
+            ?: return showToast("Please select receiver organization")
+
+        val senderCode = sender.organizationCode
+        val receiverCode = extractOrgCode(receiverDisplay)
+
+        if (receiverCode.isEmpty()) return showToast("Invalid receiver organization")
+        if (senderCode == receiverCode) return showToast("Change the receiver organization")
+
+        val truckNo = edtTruckNo.text.toString().trim().uppercase()
+        val rcNo = edtRcNo.text.toString().trim().uppercase()
+        val driverName = edtDriverName.text.toString().trim().uppercase()
+        val license = edtDriverLicense.text.toString().trim().uppercase()
+        val mobileNumber = edtMobileNumber.text.toString().trim()
+
+        if (truckNo.isEmpty()) return fieldError(edtTruckNo, "Enter the truck number")
+        if (rcNo.isEmpty()) return fieldError(edtRcNo, "Enter the RC number")
+        if (driverName.isEmpty()) return fieldError(edtDriverName, "Enter the driver name")
+        if (license.isEmpty()) return fieldError(edtDriverLicense, "Enter the driver license")
+
+        val transporter = selectedTransporter
+            ?: return showToast("Please select transporter")
+
+        if (transporter.transporterCode.isBlank()) {
+            return showToast("Please select transporter")
+        }
+
+        val truckType = selectedTruckType
+            ?: return showToast("Please select type of truck")
+
+        // ---- Freight + UOM ----
+        val others = isOthers(truckType)
+
+        val freight: Double? = if (others) {
+            edtFreightCharges.text.toString().trim().toDoubleOrNull()
+        } else {
+            truckMasterList
+                .firstOrNull { it.truckType == truckType }
+                ?.freightValue
+                ?.toString()
+                ?.toDoubleOrNull()
+        }
+
+        if (freight == null) {
+            return if (others) fieldError(edtFreightCharges, "Enter valid freight charges")
+            else showToast("Freight not found for selected truck type")
+        }
+
+        if (freight <= 0.0) {
+            return if (others) fieldError(edtFreightCharges, "Freight must be greater than 0")
+            else showToast("Freight not found for selected truck type")
+        }
+
+        if (others && freight > MAX_FREIGHT_PER_KG) {
+            return fieldError(
+                edtFreightCharges,
+                "The freight charges value is allowed only below ${MAX_FREIGHT_PER_KG.toInt()}"
+            )
+        }
+
+        if (!others && freight > MAX_FREIGHT_PER_TRUCK) {
+            return showToast(
+                "Freight per truck allowed only below ${MAX_FREIGHT_PER_TRUCK.toInt()}"
+            )
+        }
+
+        val uom = if (others) "KG" else "TRUCK"
+
+        val isWms = if (isWarehouse(senderCode) || isWarehouse(receiverCode)) "Y" else "N"
+
+        val userId = sessionManager.getUserId()
+        if (userId.isNullOrBlank()) {
+            return showToast("User not found in session. Please login again")
+        }
+
+        // Same stamp for shipment no and batch no
+        val stamp = TimeUtils.shipmentDatePart()
+        val now = TimeUtils.senderDate()
+
+        val request = GtdInsertRequest(
+            shipmentNo = senderCode + receiverCode + stamp,
+            senderOrgnCode = senderCode,
+            receiverOrgnCode = receiverCode,
+            senderDate = now,
+            sentBy = userId,
+            senderTruckNo = truckNo,
+            rcNo = rcNo,
+            driverName = driverName,
+            drivingLicenceNo = license,
+            // Old app sent the transporter CODE here
+            transportName = transporter.transporterCode,
+            phoneNumber = mobileNumber,
+            typeOfTruck = truckType,
+            frieghtCharges = freight,
+            uom = uom,
+            status = "INT",
+            attribute1 = freight,
+            attribute2 = senderCode,
+            attribute3 = receiverCode,
+            isWmsShipment = isWms,
+            attribute4 = "",
+            attribute5 = "GTD",
+            weighmentType = weighmentType,
+            // grade transfer part (old GTD: batchNo = org + "GT" + stamp)
+            batchNo = senderCode + "GT" + stamp,
+            orgnCode = senderCode,
+            classifierName = userId,
+            recipeCode = "RE-CLASSIFICATION",
+            classificationDate = now,
+            reasoningCode = "1",
+            createdBy = userId,
+            createdDate = now,
+            gtStatus = "Y"
+        )
+
+        showConfirmDialog(request, txtSenderOrg.text.toString(), receiverDisplay)
     }
 
-    private fun simpleAdapter(items: List<String>) =
-        ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+    // -------------------------------------------------
+    // CONFIRM DIALOG
+    // -------------------------------------------------
 
-    private fun onSelected(block: (Int) -> Unit) = object : AdapterView.OnItemSelectedListener {
-        override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = block(pos)
-        override fun onNothingSelected(p: AdapterView<*>?) {}
+    private fun showConfirmDialog(
+        request: GtdInsertRequest,
+        senderDisplay: String,
+        receiverDisplay: String
+    ) {
+
+        val unit = if (request.uom == "KG") "/Kg" else "/Truck"
+
+        val weighmentText =
+            if (request.weighmentType == "TWT") "20% Weighment" else "100% Weighment"
+
+        val rows = listOf(
+            "Sender" to senderDisplay,
+            "Receiver" to receiverDisplay,
+            "Weighment" to weighmentText,
+            "Truck No" to request.senderTruckNo,
+            "RC No" to request.rcNo,
+            "Driver" to request.driverName,
+            "License" to request.drivingLicenceNo,
+            "Mobile" to request.phoneNumber,
+            "Transporter" to tvTransporter.text.toString(),
+            "Truck Type" to request.typeOfTruck
+        )
+
+        ConfirmDispatchDialog(
+            activity = this,
+            shipmentNo = request.shipmentNo,
+            rows = rows,
+            freightText = "${request.frieghtCharges} $unit"
+        ) {
+            gtdViewModel.createHeader(request)
+        }.show()
+    }
+
+    // -------------------------------------------------
+    // CLEAR (everything except sender org)
+    // -------------------------------------------------
+
+    private fun clearForm() {
+
+        rgWeighment.clearCheck()
+
+        selectedReceiverOrganization = null
+        tvReceiverOrg.text = "Select Receiver Organization"
+
+        truckTypeList = emptyList()
+        truckMasterList = emptyList()
+        resetTruckTypeSelection()
+
+        edtTruckNo.setText("")
+        edtRcNo.setText("")
+        edtDriverName.setText("")
+        edtDriverLicense.setText("")
+        edtMobileNumber.setText("")
+
+        setDetailFieldsEnabled(false)
+        hideKeyboard(edtTruckNo)
+
+        selectedTransporter = null
+        tvTransporter.text = "Select Transporter"
+    }
+
+    // -------------------------------------------------
+    // CLEANUP
+    // -------------------------------------------------
+
+    override fun onDestroy() {
+        super.onDestroy()
+        loader.dismiss()
+        ioExecutor.shutdown()
     }
 }

@@ -31,6 +31,9 @@ import com.united.digitaldispatch.Receipt.models.ReceiptCompleteResponse
 import com.united.digitaldispatch.Dispatch.models.CheckBaleStockAvailabilityRequest
 import com.united.digitaldispatch.Dispatch.models.CheckBaleStockAvailabilityResponse
 import com.united.digitaldispatch.Dispatch.models.DeleteDispatchBaleResponse
+import com.united.digitaldispatch.GTDispatch.models.GtdHeaderListResponse
+import com.united.digitaldispatch.GTDispatch.models.GtdInsertRequest
+import com.united.digitaldispatch.GTDispatch.models.GtdInsertResponse
 import okhttp3.ResponseBody
 
 
@@ -213,5 +216,21 @@ interface ApiService {
     suspend fun deleteShipment(
         @Query("shipmentNo") shipmentNo: String
     ): Response<DeleteShipmentResponse>
+
+
+
+
+    ////////////////////////////////GTD Starts Here/////////////////////////
+
+    @POST("GTD/insert-gtd-hdr")
+    suspend fun insertGtdHeader(
+        @Body request: GtdInsertRequest
+    ): Response<GtdInsertResponse>
+
+    // TODO: confirm the real path and query name of the list API
+    @GET("GTD/get-gtd-headers")
+    suspend fun getGtdHeaders(
+        @Query("orgnCode") orgnCode: String
+    ): Response<GtdHeaderListResponse>
 
 }
