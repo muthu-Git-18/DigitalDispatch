@@ -228,7 +228,7 @@ interface ApiService {
     ): Response<GtdInsertResponse>
 
     // TODO: confirm the real path and query name of the list API
-    @GET("GTD/get-gtd-headers")
+    @GET("GTD/gtd-hdrs-list")
     suspend fun getGtdHeaders(
         @Query("orgnCode") orgnCode: String
     ): Response<GtdHeaderListResponse>

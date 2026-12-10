@@ -56,6 +56,10 @@ class GtdRepository(
     suspend fun syncHeaders(org: String): GtdResult<Int> {
         return try {
             val res = api.getGtdHeaders(org)
+            android.util.Log.e(
+                "GTD_API_DEBUG",
+                "HTTP: ${res.code()}, URL: ${res.raw().request.url}"
+            )
             val data = res.body()?.data
             if (!res.isSuccessful || data == null)
                 return GtdResult.Error(errorText(res.code(), res.errorBody()?.string()))

@@ -26,7 +26,7 @@ import com.united.digitaldispatch.Apiservice.viewmodel.ReceiverOrganizationsStat
 import com.united.digitaldispatch.Apiservice.viewmodel.TruckMasterState
 import com.united.digitaldispatch.GTDispatch.models.GtdInsertRequest
 import com.united.digitaldispatch.GTDispatch.repository.GtdRepository
-import com.united.digitaldispatch.GTDispatch.viewmodel.GtdEvent
+import com.united.digitaldispatch.GTDispatch.viewmodel.CreateGtdHeaderState
 import com.united.digitaldispatch.GTDispatch.viewmodel.GtdViewModel
 import com.united.digitaldispatch.R
 import com.united.digitaldispatch.data.local.AppDatabase
@@ -491,19 +491,19 @@ class CreateHeaderGTDispatch : AppCompatActivity() {
     // -------------------------------------------------
 
     private fun observeViewModels() {
-
         lifecycleScope.launch {
-
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-
-                // ---- receiver organizations ----
+                // -----------------------------------------
+                // RECEIVER ORGANIZATIONS
+                // -----------------------------------------
                 launch {
                     masterViewModel.receiverOrganizationsState.collect { state ->
                         when (state) {
                             is ReceiverOrganizationsState.Idle -> {}
                             is ReceiverOrganizationsState.Loading -> {}
-                            is ReceiverOrganizationsState.Success ->
+                            is ReceiverOrganizationsState.Success -> {
                                 receiverOrganizations = state.organizations
+                            }
                             is ReceiverOrganizationsState.Error -> {
                                 receiverOrganizations = emptyList()
                                 showToast(state.message)
@@ -511,8 +511,9 @@ class CreateHeaderGTDispatch : AppCompatActivity() {
                         }
                     }
                 }
-
-                // ---- truck master ----
+                // -----------------------------------------
+                // TRUCK MASTER
+                // -----------------------------------------
                 launch {
                     masterViewModel.truckMasterState.collect { state ->
                         when (state) {
@@ -530,35 +531,42 @@ class CreateHeaderGTDispatch : AppCompatActivity() {
                         }
                     }
                 }
-
-                // ---- GTD loading ----
+                // -----------------------------------------
+                // GTD CREATE HEADER
+                // -----------------------------------------
                 launch {
-                    gtdViewModel.loading.collect { loading ->
-                        btnSave.isEnabled = !loading
-                        if (loading) loader.show("Creating GT Dispatch Header") else loader.dismiss()
-                    }
-                }
+                    gtdViewModel.createHeaderState.collect { state ->
 
-                // ---- GTD events ----
-                launch {
-                    gtdViewModel.events.collect { event ->
-                        when (event) {
-                            is GtdEvent.HeaderCreated -> {
+                        when (state) {
+
+                            is CreateGtdHeaderState.Idle -> {
+                                btnSave.isEnabled = true
                                 loader.dismiss()
-                                showSuccessAndReturn(event.shipmentNo)
                             }
-                            is GtdEvent.Error -> {
+                            is CreateGtdHeaderState.Loading -> {
+                                btnSave.isEnabled = false
+                                loader.show("Creating GT Dispatch Header")
+                            }
+                            is CreateGtdHeaderState.Success -> {
+                                btnSave.isEnabled = true
                                 loader.dismiss()
-                                showToast(event.message)
+                                val shipmentNo = state.shipmentNo
+                                gtdViewModel.resetCreateHeaderState()
+                                showSuccessAndReturn(shipmentNo)
                             }
-                            else -> Unit
+                            is CreateGtdHeaderState.Error -> {
+                                btnSave.isEnabled = true
+                                loader.dismiss()
+                                val message = state.message
+                                gtdViewModel.resetCreateHeaderState()
+                                showToast(message)
+                            }
                         }
                     }
                 }
             }
         }
     }
-
     // -------------------------------------------------
     // SUCCESS -> back to the GTD Dispatch list (it refreshes the headers)
     // -------------------------------------------------
