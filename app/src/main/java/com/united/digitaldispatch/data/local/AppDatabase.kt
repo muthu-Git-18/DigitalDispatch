@@ -58,7 +58,9 @@ import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
                 PswReceiptHeaderEntity::class,
                 PswReceiptDetailEntity::class,
                 GtdDispatchHeaderEntity::class,
-                GtdGradeTransferHeaderEntity::class
+                GtdGradeTransferHeaderEntity::class,
+                GtdDispatchDetailEntity::class,
+                GtdTransferDetailEntity::class
                ],
     version = 4,
     exportSchema = false

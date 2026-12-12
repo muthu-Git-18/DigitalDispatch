@@ -3,7 +3,13 @@ package com.united.digitaldispatch.GTDispatch.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.united.digitaldispatch.GTDispatch.models.GtdInsertRequest
+import com.united.digitaldispatch.GTDispatch.repository.GtdBaleCheck
 import com.united.digitaldispatch.GTDispatch.repository.GtdRepository
+import com.united.digitaldispatch.GTDispatch.repository.GtdResult
+import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
+import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
+import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -19,8 +25,7 @@ class GtdViewModel(
     private val _createHeaderState =
         MutableStateFlow<CreateGtdHeaderState>(CreateGtdHeaderState.Idle)
 
-    val createHeaderState: StateFlow<CreateGtdHeaderState> =
-        _createHeaderState
+    val createHeaderState: StateFlow<CreateGtdHeaderState> = _createHeaderState
 
     fun createHeader(req: GtdInsertRequest) {
         viewModelScope.launch {
@@ -29,14 +34,9 @@ class GtdViewModel(
 
             _createHeaderState.value =
                 when (val result = repo.createHeader(req)) {
-
-                    is com.united.digitaldispatch.GTDispatch.repository.GtdResult.Success ->
-                        CreateGtdHeaderState.Success(
-                            result.data,
-                            result.message
-                        )
-
-                    is com.united.digitaldispatch.GTDispatch.repository.GtdResult.Error ->
+                    is GtdResult.Success ->
+                        CreateGtdHeaderState.Success(result.data, result.message)
+                    is GtdResult.Error ->
                         CreateGtdHeaderState.Error(result.message)
                 }
         }
@@ -53,8 +53,7 @@ class GtdViewModel(
     private val _syncHeadersState =
         MutableStateFlow<SyncGtdHeadersState>(SyncGtdHeadersState.Idle)
 
-    val syncHeadersState: StateFlow<SyncGtdHeadersState> =
-        _syncHeadersState
+    val syncHeadersState: StateFlow<SyncGtdHeadersState> = _syncHeadersState
 
     fun syncHeaders(org: String) {
         viewModelScope.launch {
@@ -63,12 +62,8 @@ class GtdViewModel(
 
             _syncHeadersState.value =
                 when (val result = repo.syncHeaders(org)) {
-
-                    is com.united.digitaldispatch.GTDispatch.repository.GtdResult.Success ->
-                        SyncGtdHeadersState.Success(result.data)
-
-                    is com.united.digitaldispatch.GTDispatch.repository.GtdResult.Error ->
-                        SyncGtdHeadersState.Error(result.message)
+                    is GtdResult.Success -> SyncGtdHeadersState.Success(result.data)
+                    is GtdResult.Error -> SyncGtdHeadersState.Error(result.message)
                 }
         }
     }
@@ -78,58 +73,158 @@ class GtdViewModel(
     }
 
     // ---------------------------------
-    // LOCAL GTD HEADERS
+    // LOCAL GTD HEADERS (list screen)
     // ---------------------------------
 
     private val _localHeaders =
-        MutableStateFlow<
-                List<com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity>
-                >(emptyList())
+        MutableStateFlow<List<GtdDispatchHeaderEntity>>(emptyList())
 
-    val localHeaders: StateFlow<
-            List<com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity>
-            > = _localHeaders
+    val localHeaders: StateFlow<List<GtdDispatchHeaderEntity>> = _localHeaders
+
+    private var localJob: Job? = null
 
     fun loadLocalHeaders(org: String) {
-        viewModelScope.launch {
+        localJob?.cancel()
+        localJob = viewModelScope.launch {
             repo.observeHeaders(org).collect { headers ->
                 _localHeaders.value = headers
+            }
+        }
+    }
+
+    // ---------------------------------
+    // DETAILS SCREEN : HEADER
+    // ---------------------------------
+
+    private val _header = MutableStateFlow<GtdHeaderState>(GtdHeaderState.Loading)
+    val header: StateFlow<GtdHeaderState> = _header
+
+    fun loadHeader(shipmentNo: String) {
+        viewModelScope.launch {
+            val h = repo.getHeader(shipmentNo)
+            _header.value = if (h != null) GtdHeaderState.Loaded(h) else GtdHeaderState.Missing
+        }
+    }
+
+    // ---------------------------------
+    // DETAILS SCREEN : BALE LISTS
+    // ---------------------------------
+
+    private val _details = MutableStateFlow<List<GtdDispatchDetailEntity>>(emptyList())
+    val details: StateFlow<List<GtdDispatchDetailEntity>> = _details
+
+    private val _transfers = MutableStateFlow<List<GtdTransferDetailEntity>>(emptyList())
+    val transfers: StateFlow<List<GtdTransferDetailEntity>> = _transfers
+
+    private var detailsJob: Job? = null
+    private var transfersJob: Job? = null
+
+    fun loadDetails(shipmentNo: String, batchNo: String) {
+        detailsJob?.cancel()
+        transfersJob?.cancel()
+
+        detailsJob = viewModelScope.launch {
+            repo.observeDetails(shipmentNo).collect { _details.value = it }
+        }
+        transfersJob = viewModelScope.launch {
+            repo.observeTransfers(batchNo).collect { _transfers.value = it }
+        }
+    }
+
+    // ---------------------------------
+    // DETAILS SCREEN : BALE CHECK
+    // ---------------------------------
+
+    private val _baleCheck = MutableStateFlow<GtdBaleCheck?>(null)
+    val baleCheck: StateFlow<GtdBaleCheck?> = _baleCheck
+
+    fun checkBale(shipmentNo: String, batchNo: String, baleNo: String) {
+        viewModelScope.launch {
+            _baleCheck.value = repo.checkBale(shipmentNo, batchNo, baleNo)
+        }
+    }
+
+    fun resetBaleCheck() {
+        _baleCheck.value = null
+    }
+
+    // ---------------------------------
+    // DETAILS SCREEN : CLASSIFICATION GRADES
+    // ---------------------------------
+
+    private val _gradeOptions = MutableStateFlow<List<String>>(emptyList())
+    val gradeOptions: StateFlow<List<String>> = _gradeOptions
+
+    fun loadGradeOptions(baleNo: String) {
+        if (baleNo.length < 4) {
+            _gradeOptions.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            _gradeOptions.value =
+                repo.getClassificationGrades(baleNo.substring(0, 2), baleNo.substring(2, 4))
+        }
+    }
+
+    // ---------------------------------
+    // DETAILS SCREEN : SAVE / DELETE BALE
+    // ---------------------------------
+
+    fun saveBale(
+        dispatch: GtdDispatchDetailEntity,
+        transfer: GtdTransferDetailEntity?,
+        batchNo: String,
+        onDone: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                repo.saveBale(dispatch, transfer, batchNo)
+                onDone()
+            } catch (e: Exception) {
+                onError(e.message ?: "Unable to save bale")
+            }
+        }
+    }
+
+    fun deleteBale(
+        shipmentNo: String,
+        batchNo: String,
+        baleNo: String,
+        onDone: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                repo.deleteBale(shipmentNo, batchNo, baleNo)
+                onDone()
+            } catch (e: Exception) {
+                onError(e.message ?: "Unable to delete bale")
             }
         }
     }
 }
 
 // ---------------------------------
-// CREATE HEADER STATE
+// STATES
 // ---------------------------------
 
 sealed class CreateGtdHeaderState {
     object Idle : CreateGtdHeaderState()
     object Loading : CreateGtdHeaderState()
-
-    data class Success(
-        val shipmentNo: String,
-        val message: String
-    ) : CreateGtdHeaderState()
-
-    data class Error(
-        val message: String
-    ) : CreateGtdHeaderState()
+    data class Success(val shipmentNo: String, val message: String) : CreateGtdHeaderState()
+    data class Error(val message: String) : CreateGtdHeaderState()
 }
-
-// ---------------------------------
-// SYNC HEADER STATE
-// ---------------------------------
 
 sealed class SyncGtdHeadersState {
     object Idle : SyncGtdHeadersState()
     object Loading : SyncGtdHeadersState()
+    data class Success(val count: Int) : SyncGtdHeadersState()
+    data class Error(val message: String) : SyncGtdHeadersState()
+}
 
-    data class Success(
-        val count: Int
-    ) : SyncGtdHeadersState()
-
-    data class Error(
-        val message: String
-    ) : SyncGtdHeadersState()
+sealed class GtdHeaderState {
+    object Loading : GtdHeaderState()
+    data class Loaded(val header: GtdDispatchHeaderEntity) : GtdHeaderState()
+    object Missing : GtdHeaderState()
 }

@@ -6,41 +6,25 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "gtd_transfer_detail",
-    indices = [
-        Index(value = ["batchNo", "baleNumber"], unique = true)
-    ]
+    indices = [Index(value = ["batchNo", "gpilBaleNumber"], unique = true)]
 )
 data class GtdTransferDetailEntity(
-    @PrimaryKey(autoGenerate = true)
-    val id: Long = 0,
-
-    val batchNo: String,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val batchNo: String,                     // = gtd_dispatch_header.gtRefNo
     val detailId: String,
-    val baleNumber: String,
-    val issuedGrade: String?,
-    val classificationGrade: String?,
-    val markedWt: Double? = null,
-    val weightBeforeClassify: Double,
-    val weightAfterClassify: Double? = null,
-    val fromSubinventoryCode: String?,
-    val toSubinventoryCode: String?,
-    val currOrgnCode: String? = null,
-    val processName: String? = null,
-    val flag: String? = null,
-
-    val status: String = "INT",
+    val gpilBaleNumber: String,
+    val issuedGrade: String,                 // grade the bale had
+    val classificationGrade: String,         // new grade chosen
+    val markedWt: String,
+    val weightBeforeClassify: String,
+    val weightAfterClassify: String,
+    val fromSubinventoryCode: String,
+    val toSubinventoryCode: String,
+    val createdBy: String,
+    val createdDate: String,
+    val status: String = "Y",
     val headerStatus: String = "Y",
-    val createdBy: String? = null,
-    val createdDate: String? = null,
-
-    val syncStatus: String = SYNC_PENDING,
-    val serverMessage: String? = null,
-    val attemptCount: Int = 0
-) {
-    companion object {
-        const val SYNC_PENDING = "PENDING"
-        const val SYNC_SUCCESS = "SUCCESS"
-        const val SYNC_FAILED = "FAILED"
-        const val STATUS_RECEIVED = "RCV"
-    }
-}
+    val currOrgnCode: String = "",
+    val processName: String = "GTD",
+    val flag: String = "GTD1"
+)
