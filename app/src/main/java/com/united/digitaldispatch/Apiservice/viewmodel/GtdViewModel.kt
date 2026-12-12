@@ -1,4 +1,3 @@
-
 package com.united.digitaldispatch.GTDispatch.viewmodel
 
 import androidx.lifecycle.ViewModel

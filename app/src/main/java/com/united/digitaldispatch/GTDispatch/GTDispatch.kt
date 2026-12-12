@@ -325,6 +325,7 @@ class GtdDispatch : AppCompatActivity() {
         viewModel.syncHeaders(code)
     }
 
+
     /*private fun confirmDelete(header: DispatchHeaderEntity) {
 
         DeleteConfirmDialog(
