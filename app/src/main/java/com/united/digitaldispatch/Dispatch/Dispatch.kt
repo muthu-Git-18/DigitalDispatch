@@ -132,6 +132,8 @@ class Dispatch : AppCompatActivity() {
 
         findViewById<TextView>(R.id.txt_date).text =
             SimpleDateFormat("dd-MM-yyyy", Locale.US).format(Date())
+
+
     }
 
     private fun setupList() {

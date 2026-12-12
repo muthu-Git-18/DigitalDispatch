@@ -10,13 +10,25 @@ import com.united.digitaldispatch.GTDispatch.models.GtdTransferDto
 import com.united.digitaldispatch.data.local.AppDatabase
 import com.united.digitaldispatch.data.local.dao.GTDDispatchDao
 import com.united.digitaldispatch.data.local.dao.GTDTransferDao
+import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdGradeTransferHeaderEntity
+import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
 import java.io.IOException
 
 sealed class GtdResult<out T> {
     data class Success<T>(val data: T, val message: String = "") : GtdResult<T>()
     data class Error(val message: String) : GtdResult<Nothing>()
+}
+
+/** Result of checking a scanned bale against the local GTD tables. */
+sealed class GtdBaleCheck {
+    data class Clear(val baleNo: String) : GtdBaleCheck()
+    object InOtherShipment : GtdBaleCheck()
+    data class Existing(
+        val detail: GtdDispatchDetailEntity,
+        val transfer: GtdTransferDetailEntity?
+    ) : GtdBaleCheck()
 }
 
 class GtdRepository(
@@ -25,6 +37,10 @@ class GtdRepository(
     private val dispatchDao: GTDDispatchDao,
     private val transferDao: GTDTransferDao
 ) {
+
+    // =====================================================
+    // HEADER
+    // =====================================================
 
     /** Create header on server, then save both tables locally in one transaction. */
     suspend fun createHeader(req: GtdInsertRequest): GtdResult<String> {
@@ -56,10 +72,6 @@ class GtdRepository(
     suspend fun syncHeaders(org: String): GtdResult<Int> {
         return try {
             val res = api.getGtdHeaders(org)
-            android.util.Log.e(
-                "GTD_API_DEBUG",
-                "HTTP: ${res.code()}, URL: ${res.raw().request.url}"
-            )
             val data = res.body()?.data
             if (!res.isSuccessful || data == null)
                 return GtdResult.Error(errorText(res.code(), res.errorBody()?.string()))
@@ -81,10 +93,90 @@ class GtdRepository(
     suspend fun getHeader(shipmentNo: String) = dispatchDao.getHeader(shipmentNo)
     suspend fun getTransfer(shipmentNo: String) = transferDao.getHeaderByShipment(shipmentNo)
 
-    suspend fun updateBaleCount(shipmentNo: String, count: Int) = db.withTransaction {
-        dispatchDao.updateBaleCount(shipmentNo, count)
-        transferDao.updateBaleCount(shipmentNo, count)
+    // =====================================================
+    // BALES (local only)
+    // =====================================================
+
+    fun observeDetails(shipmentNo: String) = dispatchDao.observeDetails(shipmentNo)
+    fun observeTransfers(batchNo: String) = transferDao.observeDetails(batchNo)
+
+    /** Old rule: bale already in this shipment -> update, in another GTD shipment -> blocked. */
+    suspend fun checkBale(shipmentNo: String, batchNo: String, baleNo: String): GtdBaleCheck {
+
+        val mine = dispatchDao.findDetail(shipmentNo, baleNo)
+        if (mine != null) {
+            return GtdBaleCheck.Existing(mine, transferDao.findDetail(batchNo, baleNo))
+        }
+
+        if (dispatchDao.findInOtherShipment(baleNo, shipmentNo) != null) {
+            return GtdBaleCheck.InOtherShipment
+        }
+
+        return GtdBaleCheck.Clear(baleNo)
     }
+
+    /**
+     * Save / update one bale. Both tables change together; the grade transfer
+     * row exists only while "Grade Transfer" is ticked.
+     */
+    suspend fun saveBale(
+        dispatch: GtdDispatchDetailEntity,
+        transfer: GtdTransferDetailEntity?,
+        batchNo: String
+    ) {
+        db.withTransaction {
+            dispatchDao.insertDetail(dispatch)
+
+            if (transfer != null) {
+                transferDao.insertDetail(transfer)
+            } else {
+                transferDao.deleteDetail(batchNo, dispatch.gpilBaleNumber)
+            }
+
+            refreshCounts(dispatch.shipmentNo, batchNo)
+        }
+
+        markStockInProcess(dispatch.gpilBaleNumber)
+    }
+
+    suspend fun deleteBale(shipmentNo: String, batchNo: String, baleNo: String) {
+        db.withTransaction {
+            dispatchDao.deleteDetail(shipmentNo, baleNo)
+            transferDao.deleteDetail(batchNo, baleNo)
+            refreshCounts(shipmentNo, batchNo)
+        }
+
+        releaseStock(baleNo)
+    }
+
+    /** Header counters: dispatch bales and grade-transfer bales are counted separately. */
+    private suspend fun refreshCounts(shipmentNo: String, batchNo: String) {
+        dispatchDao.updateBaleCount(shipmentNo, dispatchDao.countDetails(shipmentNo))
+        transferDao.updateBaleCount(shipmentNo, transferDao.countDetails(batchNo))
+    }
+
+    // -----------------------------------------------------
+    // Hooks that need your stock / item tables
+    // -----------------------------------------------------
+
+    /**
+     * Old app: classification grades for a bale = items of the same crop (bale chars 0-1)
+     * and variety (chars 2-3) whose itemGrp is ICG, CLG or BYP, returning itemCode.
+     * TODO: read this from your items table.
+     */
+    suspend fun getClassificationGrades(crop: String, variety: String): List<String> {
+        return emptyList()
+    }
+
+    /** Old app: updateStockData(baleNo, "INT", "N") when a bale is saved. TODO: your stock table. */
+    private suspend fun markStockInProcess(baleNo: String) {
+    }
+
+    /** Old app: updateStockData(baleNo, "Y", "N") when a bale is deleted. TODO: your stock table. */
+    private suspend fun releaseStock(baleNo: String) {
+    }
+
+    // =====================================================
 
     private fun errorText(code: Int, raw: String?): String {
         val msg = try {
