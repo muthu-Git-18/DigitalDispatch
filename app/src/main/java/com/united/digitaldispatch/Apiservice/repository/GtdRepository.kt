@@ -2,6 +2,10 @@ package com.united.digitaldispatch.GTDispatch.repository
 
 import androidx.room.withTransaction
 import com.google.gson.Gson
+import android.os.Build
+import android.util.Log
+import com.united.digitaldispatch.data.local.dao.StockDao
+import com.united.digitaldispatch.data.local.dao.ItemMasterDao
 import com.united.digitaldispatch.Apiservice.network.ApiService
 import com.united.digitaldispatch.GTDispatch.models.GtdDispatchDto
 import com.united.digitaldispatch.GTDispatch.models.GtdInsertRequest
@@ -9,6 +13,10 @@ import com.united.digitaldispatch.GTDispatch.models.GtdInsertResponse
 import com.united.digitaldispatch.GTDispatch.models.GtdTransferDto
 import com.united.digitaldispatch.data.local.AppDatabase
 import com.united.digitaldispatch.data.local.dao.GTDDispatchDao
+import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadRequest
+import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadRecord
+import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadResponse
+import com.united.digitaldispatch.Dispatch.models.UploadSummary
 import com.united.digitaldispatch.data.local.dao.GTDTransferDao
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
@@ -31,12 +39,242 @@ sealed class GtdBaleCheck {
     ) : GtdBaleCheck()
 }
 
+
+
 class GtdRepository(
     private val api: ApiService,
     private val db: AppDatabase,
     private val dispatchDao: GTDDispatchDao,
-    private val transferDao: GTDTransferDao
+    private val transferDao: GTDTransferDao,
+    private val stockDao: StockDao,
+    private val itemMasterDao: ItemMasterDao
 ) {
+
+    private companion object {
+        const val MAX_UPLOAD_ATTEMPTS = 5
+        const val UPLOAD_BATCH_SIZE = 50
+    }
+
+    private data class GtdUploadPair(
+        val dispatch: GtdDispatchDetailEntity,
+        val transfer: GtdTransferDetailEntity?,
+        val record: GtdDetailsUploadRecord
+    )
+
+    suspend fun uploadPendingGtdDetails(
+        currentOrgnCode: String?
+    ): Result<UploadSummary> {
+        android.util.Log.d("GTD_SYNC", "1. Upload function entered")
+
+        val pending = dispatchDao.getUnsyncedDetails(
+            MAX_UPLOAD_ATTEMPTS,
+            UPLOAD_BATCH_SIZE
+        )
+
+        android.util.Log.d(
+            "GTD_SYNC",
+            "2. Pending records count: ${pending.size}"
+        )
+        return try {
+            // 1. Fetch pending dispatch records.
+            val pending = dispatchDao.getUnsyncedDetails(
+                MAX_UPLOAD_ATTEMPTS,
+                UPLOAD_BATCH_SIZE
+            )
+
+            // Nothing to upload. No organisation code is needed.
+            if (pending.isEmpty()) {
+                return Result.success(
+                    UploadSummary(
+                        0,
+                        0,
+                        dispatchDao.countUnsyncedDetails(MAX_UPLOAD_ATTEMPTS)
+                    )
+                )
+            }
+            // Organisation code is required only when records exist.
+            val orgCode = currentOrgnCode?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Current organisation code is missing")
+
+            val uploadPairs = mutableListOf<GtdUploadPair>()
+            var failed = 0
+            // 2. Combine dispatch and transfer details.
+            for (dispatch in pending) {
+                val header = dispatchDao.getHeader(dispatch.shipmentNo)
+                if (header == null || header.gtRefNo.isBlank()) {
+                    dispatchDao.markDetailFailed(
+                        dispatch.id,
+                        "Dispatch header or GT reference not found"
+                    )
+                    failed++
+                    continue
+                }
+                val batchNo = header.gtRefNo
+                val transfer = if (dispatch.isGradeTransfer) {
+                    transferDao.findDetail(
+                        batchNo,
+                        dispatch.gpilBaleNumber
+                    )
+                } else {
+                    null
+                }
+                android.util.Log.d(
+                    "GTD_SYNC",
+                    "3. Upload pairs count: ${uploadPairs.size}"
+                )
+                // A selected GTD must always have its matching transfer record.
+                if (dispatch.isGradeTransfer && transfer == null) {
+                    dispatchDao.markDetailFailed(
+                        dispatch.id,
+                        "Matching GT transfer detail not found"
+                    )
+                    failed++
+                    continue
+                }
+                val record = dispatch.toUploadRecord(
+                    transfer = transfer,
+                    batchNo = batchNo,
+                    currentOrgnCode = orgCode
+                )
+                uploadPairs.add(
+                    GtdUploadPair(
+                        dispatch = dispatch,
+                        transfer = transfer,
+                        record = record
+                    )
+                )
+            }
+            if (uploadPairs.isEmpty()) {
+                return Result.success(
+                    UploadSummary(
+                        0,
+                        failed,
+                        dispatchDao.countUnsyncedDetails(MAX_UPLOAD_ATTEMPTS)
+                    )
+                )
+            }
+            // 3. Prepare one combined API request.
+            val request = GtdDetailsUploadRequest(
+                records = uploadPairs.map { it.record }
+            )
+            android.util.Log.d(
+                "GTD_SYNC",
+                "4. Calling GTD API. Records: ${request.records.size}"
+            )
+            // 4. Send to server.
+            val response = api.insertGtdDetails(request)
+            if (!response.isSuccessful) {
+                throw Exception(
+                    "GTD upload failed: ${response.code()}"
+                )
+            }
+            android.util.Log.d(
+                "GTD_SYNC",
+                "5. API HTTP status: ${response.code()}"
+            )
+            val body = response.body()
+                ?: throw Exception("GTD upload response is empty")
+            val results = body.gtdDetailsResponse.orEmpty()
+            if (!body.isSuccess && results.isEmpty()) {
+                throw Exception(
+                    body.message ?: "GTD upload was not accepted"
+                )
+            }
+            var uploaded = 0
+            // 5. Update local records using the per-bale response.
+            for (pair in uploadPairs) {
+
+                val dispatch = pair.dispatch
+                val transfer = pair.transfer
+
+                val result = results.firstOrNull { item ->
+                    item.baleNumber.equals(
+                        dispatch.gpilBaleNumber,
+                        ignoreCase = true
+                    ) &&
+                            item.processType.equals(
+                                pair.record.processType,
+                                ignoreCase = true
+                            )
+                }
+
+                // No matching response: leave local records unchanged.
+                if (result == null) {
+                    android.util.Log.w(
+                        "GtdRepository",
+                        "No response received for bale: ${dispatch.gpilBaleNumber}"
+                    )
+                    continue
+                }
+
+                val isSuccess = result.status.equals(
+                    "Success",
+                    ignoreCase = true
+                )
+
+                val message = result.reason
+                    ?: if (isSuccess) {
+                        "Uploaded successfully"
+                    } else {
+                        "Upload failed: ${result.status}"
+                    }
+
+                db.withTransaction {
+                    if (isSuccess) {
+
+                        dispatchDao.markDetailSynced(
+                            dispatch.id,
+                            message
+                        )
+
+                        if (transfer != null) {
+                            transferDao.markDetailSynced(
+                                transfer.id,
+                                message
+                            )
+                        }
+
+                    } else {
+
+                        dispatchDao.markDetailFailed(
+                            dispatch.id,
+                            message
+                        )
+
+                        if (transfer != null) {
+                            transferDao.markDetailFailed(
+                                transfer.id,
+                                message
+                            )
+                        }
+                    }
+                }
+
+                if (isSuccess) {
+                    uploaded++
+                } else {
+                    failed++
+                }
+            }
+            // 6. Remaining dispatch records.
+            val remaining = dispatchDao.countUnsyncedDetails(MAX_UPLOAD_ATTEMPTS)
+            Result.success(
+                UploadSummary(
+                    uploaded,
+                    failed,
+                    remaining
+                )
+            )
+        } catch (e: Exception) {
+            android.util.Log.e(
+                "GtdRepository",
+                "GTD upload failed",
+                e
+            )
+            Result.failure(e)
+        }
+    }
+
 
     // =====================================================
     // HEADER
@@ -115,6 +353,9 @@ class GtdRepository(
         return GtdBaleCheck.Clear(baleNo)
     }
 
+    suspend fun getGradeItem(itemCode: String) =
+        itemMasterDao.getByItemCode(itemCode)
+
     /**
      * Save / update one bale. Both tables change together; the grade transfer
      * row exists only while "Grade Transfer" is ticked.
@@ -124,29 +365,57 @@ class GtdRepository(
         transfer: GtdTransferDetailEntity?,
         batchNo: String
     ) {
+        Log.d(
+            "GTD_SYNC",
+            "Saved bale=${dispatch.gpilBaleNumber}, " +
+                    "syncStatus=${dispatch.syncStatus}, " +
+                    "attemptCount=${dispatch.attemptCount}, " +
+                    "isGradeTransfer=${dispatch.isGradeTransfer}"
+        )
         db.withTransaction {
+            // 1. Save dispatch detail
             dispatchDao.insertDetail(dispatch)
-
+            // 2. Save or delete transfer detail
             if (transfer != null) {
                 transferDao.insertDetail(transfer)
             } else {
                 transferDao.deleteDetail(batchNo, dispatch.gpilBaleNumber)
             }
-
+            // 3. Update stock status
+            val updatedRows = stockDao.updateBaleStatus(
+                dispatch.gpilBaleNumber
+            )
+            if (updatedRows == 0) {
+                throw IllegalStateException(
+                    "Bale ${dispatch.gpilBaleNumber} not found in stock table"
+                )
+            }
+            // 4. Refresh header counts
             refreshCounts(dispatch.shipmentNo, batchNo)
         }
-
-        markStockInProcess(dispatch.gpilBaleNumber)
     }
 
-    suspend fun deleteBale(shipmentNo: String, batchNo: String, baleNo: String) {
+    suspend fun deleteBale(
+        shipmentNo: String,
+        batchNo: String,
+        baleNo: String
+    ) {
         db.withTransaction {
+            // 1. Delete dispatch detail
             dispatchDao.deleteDetail(shipmentNo, baleNo)
+            // 2. Delete transfer detail
             transferDao.deleteDetail(batchNo, baleNo)
+            // 3. Restore stock status
+            val updatedRows = stockDao.restoreBaleStatus(baleNo)
+
+            if (updatedRows == 0) {
+                throw IllegalStateException(
+                    "Bale $baleNo not found in stock table"
+                )
+            }
+            // 4. Refresh header counts
             refreshCounts(shipmentNo, batchNo)
         }
-
-        releaseStock(baleNo)
     }
 
     /** Header counters: dispatch bales and grade-transfer bales are counted separately. */
@@ -164,8 +433,28 @@ class GtdRepository(
      * and variety (chars 2-3) whose itemGrp is ICG, CLG or BYP, returning itemCode.
      * TODO: read this from your items table.
      */
-    suspend fun getClassificationGrades(crop: String, variety: String): List<String> {
-        return emptyList()
+    suspend fun getClassificationGrades(baleNo: String): List<String> {
+
+        val stock = stockDao.getByBaleNumber(baleNo)
+            ?: return emptyList()
+
+        val crop = stock.crop.orEmpty()
+        val variety = stock.variety.orEmpty()
+        val currentGrade = stock.grade
+            .takeUnless { it.isNullOrBlank() }
+            ?: stock.buyeR_GRADE.orEmpty()
+
+        if (crop.isBlank() || variety.isBlank()) {
+            return emptyList()
+        }
+
+        return itemMasterDao.getAvailableGrades(
+            crop = crop,
+            variety = variety,
+            currentGrade = currentGrade
+        ).mapNotNull { it.itemCode?.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
     }
 
     /** Old app: updateStockData(baleNo, "INT", "N") when a bale is saved. TODO: your stock table. */
@@ -189,6 +478,63 @@ class GtdRepository(
 }
 
 // ---------- mappers ----------
+
+private fun GtdDispatchDetailEntity.toUploadRecord(
+    transfer: GtdTransferDetailEntity?,
+    batchNo: String,
+    currentOrgnCode: String
+): GtdDetailsUploadRecord {
+
+    // GTD must have its corresponding transfer record.
+    val gt = if (isGradeTransfer) {
+        requireNotNull(transfer) {
+            "GTD transfer record missing for bale: $gpilBaleNumber"
+        }
+    } else {
+        null
+    }
+
+    return GtdDetailsUploadRecord(
+        shipmentNo = shipmentNo,
+        detailId = detailId,
+        gpilBaleNumber = gpilBaleNumber,
+        grade = grade,
+        markedWt = markedWeight.toDoubleOrNull() ?: 0.0,
+        dispatchWeight = dispatchWeight.toDoubleOrNull() ?: 0.0,
+        fromSubinventoryCode = fromSubinventoryCode,
+        toSubinventoryCode = toSubinventoryCode,
+        status = status,
+        headerStatus = headerStatus,
+        createdBy = createdBy,
+        createdDate = createdDate,
+        attribute4 = tbLotNumber,
+        attribute5 = purchaseDate.ifBlank { null },
+        attribute6 = if (isGradeTransfer) "GTD" else "DISPATCH",
+        senderOrgnCode = senderOrgnCode,
+        receiverOrgnCode = receiverOrgnCode,
+        dispatchWeighmentStatus = dispatchWeighmentStatus,
+        deviceName = deviceId,
+        duFlag = "GTD2",
+        batchNo = batchNo,
+        gtDetailId = gt?.detailId.orEmpty(),
+        gtGpilBaleNumber = gt?.gpilBaleNumber.orEmpty(),
+        gtIssuedGrade = gt?.issuedGrade,
+        gtClassificationGrade = gt?.classificationGrade,
+        gtMarkedWt = gt?.markedWt?.toDoubleOrNull() ?: 0.0,
+        gtWeightBeforeClassify = gt?.weightBeforeClassify?.toDoubleOrNull() ?: 0.0,
+        gtWeightAfterClassification = gt?.weightAfterClassify?.toDoubleOrNull() ?: 0.0,
+        gtFromSubinventoryCode = gt?.fromSubinventoryCode,
+        gtToSubinventoryCode = gt?.toSubinventoryCode,
+        gtCreatedBy = gt?.createdBy,
+        gtCreatedDate = gt?.createdDate,
+        gtStatus = gt?.status,
+        gtHeaderStatus = gt?.headerStatus,
+        currentOrgnCode = currentOrgnCode,
+        processType = if (isGradeTransfer) "GTD" else "DISPATCH",
+        deviceId = deviceId
+    )
+}
+
 private fun GtdInsertRequest.toDispatchEntity(shipmentNo: String, batchNo: String) =
     GtdDispatchHeaderEntity(
         shipmentNo = shipmentNo,

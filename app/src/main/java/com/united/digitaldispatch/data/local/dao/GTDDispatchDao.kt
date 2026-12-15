@@ -51,4 +51,49 @@ interface GTDDispatchDao {
 
     @Query("SELECT COUNT(*) FROM gtd_dispatch_detail WHERE shipmentNo = :shipmentNo")
     suspend fun countDetails(shipmentNo: String): Int
+
+    // ---------------- GTD UPLOAD / SYNC ----------------
+
+    @Query("""
+    SELECT * FROM gtd_dispatch_detail
+    WHERE syncStatus = 'PENDING'
+       OR (syncStatus = 'FAILED' AND attemptCount < :maxAttempts)
+    ORDER BY id ASC
+    LIMIT :limit
+""")
+    suspend fun getUnsyncedDetails(
+        maxAttempts: Int,
+        limit: Int
+    ): List<GtdDispatchDetailEntity>
+
+    @Query("""
+    UPDATE gtd_dispatch_detail
+    SET syncStatus = 'SUCCESS',
+        serverMessage = :message
+    WHERE id = :id
+""")
+    suspend fun markDetailSynced(
+        id: Long,
+        message: String
+    )
+
+    @Query("""
+    UPDATE gtd_dispatch_detail
+    SET syncStatus = 'FAILED',
+        serverMessage = :message,
+        attemptCount = attemptCount + 1
+    WHERE id = :id
+      AND syncStatus != 'SUCCESS'
+""")
+    suspend fun markDetailFailed(
+        id: Long,
+        message: String
+    )
+
+    @Query("""
+    SELECT COUNT(*) FROM gtd_dispatch_detail
+    WHERE syncStatus = 'PENDING'
+       OR (syncStatus = 'FAILED' AND attemptCount < :maxAttempts)
+""")
+    suspend fun countUnsyncedDetails(maxAttempts: Int): Int
 }

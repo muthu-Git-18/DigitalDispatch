@@ -31,6 +31,8 @@ import com.united.digitaldispatch.Receipt.models.ReceiptCompleteResponse
 import com.united.digitaldispatch.Dispatch.models.CheckBaleStockAvailabilityRequest
 import com.united.digitaldispatch.Dispatch.models.CheckBaleStockAvailabilityResponse
 import com.united.digitaldispatch.Dispatch.models.DeleteDispatchBaleResponse
+import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadRequest
+import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadResponse
 import com.united.digitaldispatch.GTDispatch.models.GtdHeaderListResponse
 import com.united.digitaldispatch.GTDispatch.models.GtdInsertRequest
 import com.united.digitaldispatch.GTDispatch.models.GtdInsertResponse
@@ -232,5 +234,10 @@ interface ApiService {
     suspend fun getGtdHeaders(
         @Query("orgnCode") orgnCode: String
     ): Response<GtdHeaderListResponse>
+
+    @POST("GTD/insert-gtd-details")
+    suspend fun insertGtdDetails(
+        @Body request: GtdDetailsUploadRequest
+    ): Response<GtdDetailsUploadResponse>
 
 }

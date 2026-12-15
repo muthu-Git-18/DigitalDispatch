@@ -124,10 +124,12 @@ class CreateHeaderGTDispatch : AppCompatActivity() {
         val database = AppDatabase.getInstance(applicationContext)
         GtdViewModelFactory(
             GtdRepository(
-                ApiClient.instance,
-                database,
-                database.gtdDispatchDao(),
-                database.gtdTransferDao()
+                api = ApiClient.instance,
+                db = database,
+                dispatchDao = database.gtdDispatchDao(),
+                transferDao = database.gtdTransferDao(),
+                stockDao = database.stockDao(),
+                itemMasterDao = database.itemMasterDao()
             )
         )
     }

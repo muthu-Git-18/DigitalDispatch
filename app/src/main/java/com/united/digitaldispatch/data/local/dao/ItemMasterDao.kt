@@ -20,4 +20,26 @@ interface ItemMasterDao {
 
     @Query("DELETE FROM item_master_table")
     fun deleteAll()
+
+    @Query("""
+    SELECT * FROM item_master_table
+    WHERE TRIM(itemCode) = TRIM(:itemCode)
+    LIMIT 1
+""")
+    suspend fun getByItemCode(itemCode: String): ItemMasterEntity?
+
+    @Query("""
+    SELECT * FROM item_master_table
+    WHERE TRIM(crop) = TRIM(:crop)
+      AND TRIM(variety) = TRIM(:variety)
+      AND TRIM(itemType) = 'GRADE'
+      AND TRIM(status) = 'Y'
+      AND TRIM(itemCode) != TRIM(:currentGrade)
+    ORDER BY itemCode ASC
+""")
+    suspend fun getAvailableGrades(
+        crop: String,
+        variety: String,
+        currentGrade: String
+    ): List<ItemMasterEntity>
 }

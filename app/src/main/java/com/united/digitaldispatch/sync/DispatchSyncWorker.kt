@@ -8,6 +8,8 @@ import com.united.digitaldispatch.Apiservice.network.ApiClient
 import com.united.digitaldispatch.Apiservice.repository.MasterDataRepository
 import com.united.digitaldispatch.Apiservice.repository.ReceiptRepository
 import com.united.digitaldispatch.Dispatch.models.UploadSummary
+import com.united.digitaldispatch.GTDispatch.repository.GtdRepository
+import com.united.digitaldispatch.utils.SessionManager
 import com.united.digitaldispatch.data.local.AppDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,12 +36,24 @@ class DispatchSyncWorker(
             detailDao = db.pswReceiptDetailDao(),
             db = db
         )
+        val sessionManager = SessionManager(ctx.applicationContext)
+        val currentOrgnCode = sessionManager.getOrganizationCode()
+
+        val gtdRepository = GtdRepository(
+            api = ApiClient.instance,
+            db = db,
+            dispatchDao = db.gtdDispatchDao(),
+            transferDao = db.gtdTransferDao(),
+            stockDao = db.stockDao(),
+            itemMasterDao = db.itemMasterDao()
+        )
 
         val uploaders: List<suspend () -> kotlin.Result<UploadSummary>> = listOf(
             { master.uploadPendingDispatchDetails() },
             { master.uploadPendingPswDetails() },
             { receipt.uploadPendingReceiptDetails() },
-            { pswReceipt.uploadPendingPswReceiptDetails() }
+            { pswReceipt.uploadPendingPswReceiptDetails() },
+            { gtdRepository.uploadPendingGtdDetails(currentOrgnCode) }
         )
 
         var uploaded = 0

@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
+import com.united.digitaldispatch.sync.NetworkMonitor
 import android.text.InputFilter
 import android.text.TextWatcher
 import android.view.View
@@ -40,6 +41,7 @@ import com.united.digitaldispatch.data.local.AppDatabase
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
+import com.united.digitaldispatch.sync.SyncManager
 import com.united.digitaldispatch.utils.AppAlertDialog
 import com.united.digitaldispatch.utils.CompletionDialog
 import com.united.digitaldispatch.utils.CompletionStatus
@@ -134,10 +136,12 @@ class GTDispatchDetails : AppCompatActivity() {
         val db = AppDatabase.getInstance(applicationContext)
         GtdViewModelFactory(
             GtdRepository(
-                ApiClient.instance,
-                db,
-                db.gtdDispatchDao(),
-                db.gtdTransferDao()
+                api = ApiClient.instance,
+                db = db,
+                dispatchDao = db.gtdDispatchDao(),
+                transferDao = db.gtdTransferDao(),
+                stockDao = db.stockDao(),
+                itemMasterDao = db.itemMasterDao()
             )
         )
     }
@@ -832,21 +836,22 @@ class GTDispatchDetails : AppCompatActivity() {
 
         // grade transfer checks
         if (chkGtd.isChecked) {
-
-            val newGrade = selectedGrade
-
-            if (newGrade.isNullOrBlank() || newGrade == NO_GRADE) {
-                toast("Select GT Classification Grade")
-                return
+            val newGrade = selectedGrade.orEmpty()
+            gtdViewModel.getGradeItem(newGrade) { gradeItem ->
+                if (gradeItem == null) {
+                    toast("Selected grade not found in Item Master")
+                    return@getGradeItem
+                }
+                val destinationSub = gradeItem.attribute2.orEmpty()
+                if (destinationSub.isBlank()) {
+                    toast("Destination Subinventory not found for selected grade")
+                    return@getGradeItem
+                }
+                saveBale(bale, weighing, weightText, destinationSub)
             }
-
-            if (newGrade == originalGrade) {
-                showError("Same Grade", "New Grade and Current Grade Should not same")
-                return
-            }
+        } else {
+            saveBale(bale, weighing, weightText, null)
         }
-
-        saveBale(bale, weighing, weightText)
     }
 
     private fun weightError(message: String, clear: Boolean) {
@@ -872,25 +877,33 @@ class GTDispatchDetails : AppCompatActivity() {
      * Builds both records and stores them on the device (one transaction).
      * Nothing is uploaded from here yet.
      */
-    private fun saveBale(bale: String, weighing: Boolean, weightText: String) {
+    private fun saveBale(
+        bale: String,
+        weighing: Boolean,
+        weightText: String,
+        gtDestinationSub: String?
+    ) {
 
         val base = existingDetail
         val baseTransfer = existingTransfer
         val info = loadedBale
-
+        val gradeTransfer = chkGtd.isChecked
         val fromSub = txtSubInvCode.text.toString()
-        val toSub = if (moduleType == "TAP") "CL" else fromSub
+        val toSub = if (gradeTransfer) {
+            gtDestinationSub.orEmpty()
+        } else {
+            if (moduleType == "TAP") "CL" else fromSub
+        }
         val marked = txtMrkdWeight.text.toString()
         val userId = sessionManager.getUserId().orEmpty()
         val now = TimeUtils.senderDate()
-
-        val gradeTransfer = chkGtd.isChecked
         val newGrade = selectedGrade.orEmpty()
-
-        val deviceId = Settings.Secure.getString(
+        val androidId = Settings.Secure.getString(
             applicationContext.contentResolver,
             Settings.Secure.ANDROID_ID
         ).orEmpty()
+
+        val deviceInfo = "${Build.MODEL}-$androidId"
 
         val dispatch = GtdDispatchDetailEntity(
             id = base?.id ?: 0,
@@ -914,7 +927,7 @@ class GTDispatchDetails : AppCompatActivity() {
             purchaseDate = info?.purchaseDate ?: base?.purchaseDate.orEmpty(),
             dispatchWeighmentStatus = if (chkWeight.isChecked) "Y" else "N",
             isGradeTransfer = gradeTransfer,
-            deviceId = deviceId
+            deviceId = deviceInfo
         )
 
         val transfer = if (gradeTransfer) {
@@ -938,13 +951,30 @@ class GTDispatchDetails : AppCompatActivity() {
         } else null
 
         val wasUpdate = base != null
-
         gtdViewModel.saveBale(
             dispatch = dispatch,
             transfer = transfer,
             batchNo = batchNo,
             onDone = {
-                toast(if (wasUpdate) "Bale updated" else "Bale saved")
+                // Check network quality
+                val online = NetworkMonitor.isHighQuality.value == true
+                // Request the existing DispatchSyncWorker
+                SyncManager.requestSync(applicationContext)
+                // Show the appropriate message
+                val message = when {
+                    online && wasUpdate ->
+                        "Bale updated - uploading"
+
+                    online ->
+                        "Bale saved - uploading"
+
+                    wasUpdate ->
+                        "Bale updated on the device - it will upload when the network is available"
+
+                    else ->
+                        "Bale saved on the device - it will upload when the network is available"
+                }
+                toast(message)
                 clearFields()
             },
             onError = { message ->

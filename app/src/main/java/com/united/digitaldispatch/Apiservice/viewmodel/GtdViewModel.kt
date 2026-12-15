@@ -9,6 +9,7 @@ import com.united.digitaldispatch.GTDispatch.repository.GtdResult
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
+import com.united.digitaldispatch.data.local.entity.ItemMasterEntity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -110,6 +111,15 @@ class GtdViewModel(
     // DETAILS SCREEN : BALE LISTS
     // ---------------------------------
 
+    fun getGradeItem(
+        itemCode: String,
+        onResult: (ItemMasterEntity?) -> Unit
+    ) {
+        viewModelScope.launch {
+            onResult(repo.getGradeItem(itemCode))
+        }
+    }
+
     private val _details = MutableStateFlow<List<GtdDispatchDetailEntity>>(emptyList())
     val details: StateFlow<List<GtdDispatchDetailEntity>> = _details
 
@@ -156,13 +166,13 @@ class GtdViewModel(
     val gradeOptions: StateFlow<List<String>> = _gradeOptions
 
     fun loadGradeOptions(baleNo: String) {
-        if (baleNo.length < 4) {
+        if (baleNo.isBlank()) {
             _gradeOptions.value = emptyList()
             return
         }
+
         viewModelScope.launch {
-            _gradeOptions.value =
-                repo.getClassificationGrades(baleNo.substring(0, 2), baleNo.substring(2, 4))
+            _gradeOptions.value = repo.getClassificationGrades(baleNo)
         }
     }
 

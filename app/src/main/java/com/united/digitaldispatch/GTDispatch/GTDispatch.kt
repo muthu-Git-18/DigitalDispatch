@@ -71,13 +71,14 @@ class GtdDispatch : AppCompatActivity() {
 
     private val viewModel: GtdViewModel by viewModels {
         val db = AppDatabase.getInstance(applicationContext)
-
         GtdViewModelFactory(
             GtdRepository(
-                ApiClient.instance,
-                db,
-                db.gtdDispatchDao(),
-                db.gtdTransferDao()
+                api = ApiClient.instance,
+                db = db,
+                dispatchDao = db.gtdDispatchDao(),
+                transferDao = db.gtdTransferDao(),
+                stockDao = db.stockDao(),
+                itemMasterDao = db.itemMasterDao()
             )
         )
     }

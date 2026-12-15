@@ -22,7 +22,7 @@ interface StockDao {
     fun getAll(): List<StockEntity>
 
     @Query("select * from stock_table where gpiL_BALE_NUMBER = :baleNo LIMIT 1")
-    fun getByBaleNumber(baleNo: String): StockEntity?
+    suspend fun getByBaleNumber(baleNo: String): StockEntity?
 
 
     @Query("""

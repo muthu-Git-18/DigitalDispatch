@@ -70,36 +70,23 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun organizationDao(): OrganizationDao
     abstract fun userDao(): UserDao
     abstract fun transporterDao(): TransporterDao
-
     abstract fun itemMasterDao(): ItemMasterDao
-
     abstract fun stockDao(): StockDao
-
     abstract fun dispatchHeaderDao(): DispatchHeaderDao
-
     abstract fun pswDispatchHeaderDao(): PswDispatchHeaderDao
-
     abstract fun dispatchDetailDao(): DispatchDetailDao
-
     abstract fun dispatchSyncStateDao(): DispatchSyncStateDao
-
     abstract fun pswDispatchDetailDao(): PswDispatchDetailDao
-
     abstract fun receiptHeaderDao(): ReceiptHeaderDao
-
     abstract fun receiptDetailDao(): ReceiptDetailDao
-
     abstract fun pswReceiptHeaderDao(): PswReceiptHeaderDao
-
     abstract fun pswReceiptDetailDao(): PswReceiptDetailDao
-
     abstract fun gtdDispatchDao(): GTDDispatchDao
     abstract fun gtdTransferDao(): GTDTransferDao
 
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
-
         fun getInstance(context: Context): AppDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
