@@ -87,9 +87,9 @@ class GTDispatchDetails : AppCompatActivity() {
     private lateinit var txtSubInvCode: TextView
     private lateinit var txtRate: TextView
     private lateinit var txtCount: TextView
+    private lateinit var gttxtCount: TextView
     private lateinit var txtNote: TextView
     private lateinit var tvGtdGrade: TextView
-
     private lateinit var edtBaleNo: EditText
     private lateinit var edtWeight: EditText
     private lateinit var chkWeight: CheckBox
@@ -111,6 +111,7 @@ class GTDispatchDetails : AppCompatActivity() {
     private var senderOrgCode = ""
     private var receiverOrgCode = ""
     private var headerReady = false
+
 
     // current bale
     private var loadedBale: BaleInfo? = null
@@ -206,10 +207,10 @@ class GTDispatchDetails : AppCompatActivity() {
         txtGrade = findViewById(R.id.txt_grade)
         txtSubInvCode = findViewById(R.id.txt_sub_inv_code)
         txtRate = findViewById(R.id.txt_rate)
-        txtCount = findViewById(R.id.txt_count)
         txtNote = findViewById(R.id.txt_note)
         tvGtdGrade = findViewById(R.id.tvGtdGrade)
-
+        txtCount = findViewById(R.id.txt_count)
+        gttxtCount = findViewById(R.id.gttxt_count)
         edtBaleNo = findViewById(R.id.edt_bale_no)
         edtWeight = findViewById(R.id.edt_weight)
         chkWeight = findViewById(R.id.checkbox_weight)
@@ -464,9 +465,18 @@ class GTDispatchDetails : AppCompatActivity() {
     }
 
     private fun renderCount() {
-        val total = gtdViewModel.details.value.size
-        val gt = gtdViewModel.transfers.value.size
-        txtCount.text = if (gt > 0) "$total  (GT $gt)" else "$total"
+        val details = gtdViewModel.details.value
+        // Dispatch Bales
+        val totalDispatch = details.size
+        val pendingDispatch = details.count { it.syncStatus != GtdDispatchDetailEntity.SYNC_SUCCESS }
+        // GT Bales
+        val totalGT = details.count { it.isGradeTransfer }
+        val pendingGT = details.count { it.isGradeTransfer && it.syncStatus != GtdDispatchDetailEntity.SYNC_SUCCESS }
+        // Update existing TextViews
+        txtCount.text = if (pendingDispatch > 0) { "$totalDispatch ($pendingDispatch pending)" }
+        else { totalDispatch.toString() }
+        gttxtCount.text = if (pendingGT > 0) { "$totalGT ($pendingGT pending)" }
+        else { totalGT.toString() }
     }
 
     // -------------------------------------------------

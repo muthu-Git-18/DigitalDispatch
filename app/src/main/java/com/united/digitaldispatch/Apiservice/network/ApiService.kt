@@ -240,4 +240,10 @@ interface ApiService {
         @Body request: GtdDetailsUploadRequest
     ): Response<GtdDetailsUploadResponse>
 
+    @GET("GTD/sync-gtd-changes")
+    suspend fun getGtdChanges(
+        @Query("shipmentNo") shipmentNo: String,
+        @Query("fromChangeId") fromChangeId: Long
+    ): Response<ResponseBody>
+
 }

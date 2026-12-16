@@ -1,6 +1,5 @@
 package com.united.digitaldispatch.Dispatch
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -78,16 +77,12 @@ class DispatchDetails : AppCompatActivity() {
     private companion object {
         const val TWT = "TWT"
         const val HND = "HND"
-
         const val MAX_HND_WEIGHT = 200f
         const val WEIGHT_LOSS_PERCENT = 1.5f
-
         val COLOR_COUNT_OK = Color.parseColor("#2E7D32")       // green
         val COLOR_COUNT_PENDING = Color.parseColor("#C0392B")  // red
     }
-
     private lateinit var sessionManager: SessionManager
-
     // views
     private lateinit var txtShipmentNo: TextView
     private lateinit var txtTruckNo: TextView
@@ -98,11 +93,9 @@ class DispatchDetails : AppCompatActivity() {
     private lateinit var txtRate: TextView
     private lateinit var txtCount: TextView
     private lateinit var txtNote: TextView
-
     private lateinit var edtBaleNo: EditText
     private lateinit var edtWeight: EditText
     private lateinit var chkWeight: CheckBox
-
     private lateinit var btnSave: AppCompatButton
     private lateinit var btnClear: AppCompatButton
     private lateinit var btnDelete: AppCompatButton
@@ -158,7 +151,6 @@ class DispatchDetails : AppCompatActivity() {
         sessionManager = SessionManager(this)
         orgCode = sessionManager.getOrganizationCode().orEmpty()
         moduleType = sessionManager.getModuleType().orEmpty()
-
         shipmentNo = intent.getStringExtra(Dispatch.EXTRA_SHIPMENT_NO).orEmpty()
         truckNo = intent.getStringExtra(Dispatch.EXTRA_TRUCK_NO).orEmpty()
 

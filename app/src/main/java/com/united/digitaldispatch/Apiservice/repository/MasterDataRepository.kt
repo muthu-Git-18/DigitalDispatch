@@ -44,15 +44,11 @@ import java.util.Locale
 
 class MasterDataRepository(
     private val apiService: ApiService,
-    private val database: AppDatabase
-
-
-) {
+    private val database: AppDatabase) {
 
     private companion object {
         const val ITEM_PAGE_SIZE = 200
         const val STOCK_PAGE_SIZE = 10000
-
         const val MAX_UPLOAD_ATTEMPTS = 5
         const val UPLOAD_BATCH_SIZE = 50
 
@@ -64,16 +60,12 @@ class MasterDataRepository(
 
         // TODO: confirm with the backend (same open point as DISPATCH_PROCESS_TYPE)
         const val PSW_PROCESS_TYPE = "PSW-DISPATCH"
-
         private val pswPullMutex = Mutex()
 
         // Return-sync endpoint, exactly as given (note: port 85).
         // If it is really on the same server as the other APIs, change the port here.
         const val DISPATCH_CHANGES_URL =
             "http://103.165.4.170:85/LorryHireAndroidApplicationApiPublish/api/Dispatch/sync-dispatch-changes"
-
-
-
     }
 
     suspend fun syncMasterData(): Result<MasterDataResponse> {
