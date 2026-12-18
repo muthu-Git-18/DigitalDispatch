@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
+import com.united.digitaldispatch.data.local.entity.GtdSyncStateEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -96,4 +97,20 @@ interface GTDDispatchDao {
        OR (syncStatus = 'FAILED' AND attemptCount < :maxAttempts)
 """)
     suspend fun countUnsyncedDetails(maxAttempts: Int): Int
+
+    @Query("SELECT lastChangeId FROM gtd_sync_state WHERE shipmentNo = :shipmentNo")
+    suspend fun getLastChangeId(shipmentNo: String): Long?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveSyncState(state: GtdSyncStateEntity)
+
+
+    @Query("DELETE FROM gtd_dispatch_header WHERE shipmentNo = :shipmentNo")
+    suspend fun deleteHeader(shipmentNo: String)
+
+    @Query("DELETE FROM gtd_dispatch_detail WHERE shipmentNo = :shipmentNo")
+    suspend fun deleteDetailsOfShipment(shipmentNo: String)
+
+    @Query("DELETE FROM gtd_sync_state WHERE shipmentNo = :shipmentNo")
+    suspend fun deleteSyncState(shipmentNo: String)
 }

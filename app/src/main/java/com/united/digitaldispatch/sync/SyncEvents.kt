@@ -20,4 +20,7 @@ object SyncEvents {
 
     // PSW Receipt completion event
     val pswReceiptShipmentCompleted = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    // GTD completion event
+    val gtdShipmentCompleted = MutableSharedFlow<String>(extraBufferCapacity = 8)
 }

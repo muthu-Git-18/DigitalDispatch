@@ -90,4 +90,11 @@ interface GTDTransferDao {
        OR (syncStatus = 'FAILED' AND attemptCount < :maxAttempts)
 """)
     suspend fun countUnsyncedDetails(maxAttempts: Int): Int
+
+    @Query("DELETE FROM gtd_grade_transfer_header WHERE shipmentRefNo = :shipmentNo")
+    suspend fun deleteHeaderByShipment(shipmentNo: String)
+
+    @Query("DELETE FROM gtd_transfer_detail WHERE batchNo = :batchNo")
+    suspend fun deleteDetailsOfBatch(batchNo: String)
+
 }

@@ -8,6 +8,7 @@ import android.text.Editable
 import com.united.digitaldispatch.sync.NetworkMonitor
 import android.text.InputFilter
 import android.text.TextWatcher
+import android.util.Log
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -34,6 +35,7 @@ import com.united.digitaldispatch.Apiservice.viewmodel.GtdViewModelFactory
 import com.united.digitaldispatch.Dispatch.models.BaleInfo
 import com.united.digitaldispatch.GTDispatch.repository.GtdBaleCheck
 import com.united.digitaldispatch.GTDispatch.repository.GtdRepository
+import com.united.digitaldispatch.GTDispatch.repository.GtdResult
 import com.united.digitaldispatch.GTDispatch.viewmodel.GtdHeaderState
 import com.united.digitaldispatch.GTDispatch.viewmodel.GtdViewModel
 import com.united.digitaldispatch.R
@@ -41,6 +43,8 @@ import com.united.digitaldispatch.data.local.AppDatabase
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
+import com.united.digitaldispatch.sync.GtdSignalRService
+import com.united.digitaldispatch.sync.SyncEvents
 import com.united.digitaldispatch.sync.SyncManager
 import com.united.digitaldispatch.utils.AppAlertDialog
 import com.united.digitaldispatch.utils.CompletionDialog
@@ -70,6 +74,7 @@ class GTDispatchDetails : AppCompatActivity() {
         const val EXTRA_BALE_NO = "extra_bale_no"
 
         private const val TWT = "TWT"
+
         private const val HND = "HND"
 
         private const val MAX_HND_WEIGHT = 150f      // old GT dispatch limit
@@ -147,6 +152,10 @@ class GTDispatchDetails : AppCompatActivity() {
         )
     }
 
+    private val ownAndroidId by lazy {
+        Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+    }
+
     // View screen returns a tapped bale number -> open it for update
     private val viewLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -185,13 +194,58 @@ class GTDispatchDetails : AppCompatActivity() {
         setupInputs()
         setupClickListeners()
         observeViewModels()
+        pullChanges()
 
         gtdViewModel.loadHeader(shipmentNo)
+
+        GtdSignalRService.start(this, shipmentNo)
+        observeCompletion()
     }
 
     override fun onStart() {
         super.onStart()
+        // the shipment open on screen is downloaded again whenever the network turns good
+        SyncManager.setActiveShipment(shipmentNo, SyncManager.SyncModule.GTD)
         if (edtBaleNo.isEnabled) edtBaleNo.requestFocus()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        SyncManager.clearActiveShipment(shipmentNo, SyncManager.SyncModule.GTD)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // leaving the shipment for good -> leave its group / stop the live connection
+        if (isFinishing) GtdSignalRService.stop(this, shipmentNo)
+    }
+
+
+
+    /** Shipment completed on another device (event comes from SyncManager.onGtdShipmentCompleted). */
+    private fun observeCompletion() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                SyncEvents.gtdShipmentCompleted.collect { completed ->
+                    if (completed == shipmentNo && !isFinishing) {
+                        CompletionDialog(
+                            activity = this@GTDispatchDetails,
+                            title = "Shipment Completed",
+                            message = "This shipment was completed on another device.",
+                            detail = completed
+                        ) { goBackToGtdList() }.show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun goBackToGtdList() {
+        startActivity(
+            Intent(this, GtdDispatch::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        finish()
     }
 
     // -------------------------------------------------
@@ -357,6 +411,13 @@ class GTDispatchDetails : AppCompatActivity() {
         }
     }
 
+
+    /** Bring in what other devices did. Silent: the screen keeps working offline. */
+    private fun pullChanges() {
+        gtdViewModel.pullChanges(shipmentNo, ownAndroidId) { result ->
+            if (result is GtdResult.Error) Log.w("GTD_PULL", result.message)
+        }
+    }
     // -------------------------------------------------
     // OBSERVE
     // -------------------------------------------------
