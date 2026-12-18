@@ -38,6 +38,7 @@ import com.united.digitaldispatch.data.local.dao.PswReceiptDetailDao
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdGradeTransferHeaderEntity
+import com.united.digitaldispatch.data.local.entity.GtdSyncStateEntity
 import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
 import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
 
@@ -60,7 +61,9 @@ import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
                 GtdDispatchHeaderEntity::class,
                 GtdGradeTransferHeaderEntity::class,
                 GtdDispatchDetailEntity::class,
-                GtdTransferDetailEntity::class
+                GtdTransferDetailEntity::class,
+                GtdSyncStateEntity::class
+
                ],
     version = 4,
     exportSchema = false
@@ -83,6 +86,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun pswReceiptDetailDao(): PswReceiptDetailDao
     abstract fun gtdDispatchDao(): GTDDispatchDao
     abstract fun gtdTransferDao(): GTDTransferDao
+
+
 
     companion object {
         @Volatile

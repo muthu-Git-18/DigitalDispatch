@@ -133,3 +133,37 @@ object PSWReceiptCompleteHubConfig {
 
     val enabled: Boolean get() = HUB_URL.isNotBlank()
 }
+
+
+/** Live return sync of GTD bales (one group per shipment). */
+object GtdHubConfig {
+
+    // TODO: confirm the hub path, event and method names with the backend
+    val HUB_URL: String = "$HUB_BASE_URL/gtdHub"
+
+    /** server -> app: a change happened (changeId: Long, shipmentNo: String) */
+    const val EVENT_CHANGED = "GTDUpdated"
+
+    /** app -> server: must match the hub's method names exactly */
+    const val METHOD_JOIN = "JoinShipmentGroup"
+    const val METHOD_LEAVE = "LeaveShipmentGroup"
+
+    /** blank url = live connection off, pull-only sync keeps working */
+    val enabled: Boolean
+        get() = HUB_URL.isNotBlank()
+}
+
+/** GTD shipment completed on another device. */
+object GtdCompleteHubConfig {
+
+    val HUB_URL: String = "$HUB_BASE_URL/gtdCompleteHub"       // TODO confirm hub path
+
+    /** server -> app: a shipment was completed (object with ShipmentNo) */
+    const val EVENT_COMPLETED = "GTD_Completed"                // TODO confirm event name
+
+    const val METHOD_JOIN = "JoinShipmentGroup"                // TODO confirm
+    const val METHOD_LEAVE = "LeaveShipmentGroup"              // TODO confirm
+
+    val enabled: Boolean
+        get() = HUB_URL.isNotBlank()
+}

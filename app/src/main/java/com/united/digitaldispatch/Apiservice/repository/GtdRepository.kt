@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import com.google.gson.Gson
 import android.os.Build
 import android.util.Log
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.united.digitaldispatch.data.local.dao.StockDao
 import com.united.digitaldispatch.data.local.dao.ItemMasterDao
 import com.united.digitaldispatch.Apiservice.network.ApiService
@@ -21,7 +23,10 @@ import com.united.digitaldispatch.data.local.dao.GTDTransferDao
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdGradeTransferHeaderEntity
+import com.united.digitaldispatch.data.local.entity.GtdSyncStateEntity
 import com.united.digitaldispatch.data.local.entity.GtdTransferDetailEntity
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
 sealed class GtdResult<out T> {
@@ -53,6 +58,14 @@ class GtdRepository(
     private companion object {
         const val MAX_UPLOAD_ATTEMPTS = 5
         const val UPLOAD_BATCH_SIZE = 50
+
+        // pull sync
+        const val CHANGE_DELETE = 1          // confirm: use the same value as your Dispatch sync
+        const val MAX_PULL_PAGES = 20
+        const val SYNCED_MESSAGE = "Synced from server"
+
+        // one pull at a time (screen open + SignalR can arrive together)
+        val pullMutex = Mutex()
     }
 
     private data class GtdUploadPair(
@@ -395,6 +408,8 @@ class GtdRepository(
         }
     }
 
+
+
     suspend fun deleteBale(
         shipmentNo: String,
         batchNo: String,
@@ -475,9 +490,256 @@ class GtdRepository(
         }
         return msg ?: "Server error ($code)"
     }
+
+
+    // =====================================================
+// RETURN SYNC (changes made on other devices)
+// =====================================================
+
+    suspend fun pullGtdChanges(
+        shipmentNo: String,
+        ownAndroidId: String,
+        hintChangeId: Long? = null
+    ): GtdResult<Int> {
+        return pullMutex.withLock {
+            try {
+                // SignalR announced a change we already have
+                if (hintChangeId != null &&
+                    hintChangeId <= (dispatchDao.getLastChangeId(shipmentNo) ?: 0L)
+                ) {
+                    return@withLock GtdResult.Success(0)
+                }
+
+                var applied = 0
+                var batchSeen = ""
+
+                for (page in 1..MAX_PULL_PAGES) {
+
+                    val from = dispatchDao.getLastChangeId(shipmentNo) ?: 0L
+
+                    val res = api.getGtdChanges(shipmentNo, from)
+
+                    if (!res.isSuccessful) {
+                        return@withLock GtdResult.Error(
+                            errorText(res.code(), res.errorBody()?.string())
+                        )
+                    }
+
+                    val changes = parseChanges(res.body()?.string().orEmpty())
+
+                    if (changes.isEmpty()) break
+
+                    val last = changes.maxOf { it.changeId }
+                    if (last <= from) break
+
+                    db.withTransaction {
+                        for (change in changes.sortedBy { it.changeId }) {
+
+                            if (batchSeen.isBlank()) {
+                                batchSeen = change.payload?.str("BATCH_NO").orEmpty()
+                            }
+
+                            if (applyChange(change, ownAndroidId)) applied++
+                        }
+
+                        // remember where we stopped, even for skipped changes
+                        dispatchDao.saveSyncState(GtdSyncStateEntity(shipmentNo, last))
+                    }
+                }
+
+                if (applied > 0) {
+                    val batchNo = dispatchDao.getHeader(shipmentNo)?.gtRefNo
+                        ?.takeIf { it.isNotBlank() } ?: batchSeen
+
+                    if (batchNo.isNotBlank()) {
+                        db.withTransaction { refreshCounts(shipmentNo, batchNo) }
+                    }
+                }
+
+                GtdResult.Success(applied)
+
+            } catch (e: IOException) {
+                GtdResult.Error("No network connection")
+            } catch (e: Exception) {
+                GtdResult.Error(e.message ?: "Return sync failed")
+            }
+        }
+    }
+
+
+    /** Shipment completed on another device: remove everything of it from this phone. */
+    suspend fun removeGtdShipmentLocally(shipmentNo: String) {
+        db.withTransaction {
+            val batchNo = dispatchDao.getHeader(shipmentNo)?.gtRefNo.orEmpty()
+
+            dispatchDao.deleteDetailsOfShipment(shipmentNo)
+            if (batchNo.isNotBlank()) transferDao.deleteDetailsOfBatch(batchNo)
+
+            dispatchDao.deleteSyncState(shipmentNo)
+            dispatchDao.deleteHeader(shipmentNo)
+            transferDao.deleteHeaderByShipment(shipmentNo)
+        }
+    }
+
+    /** Returns true when the local tables were changed. */
+    private suspend fun applyChange(change: GtdChange, ownAndroidId: String): Boolean {
+
+        // made on this phone -> already saved locally
+        if (ownAndroidId.isNotBlank() &&
+            change.originDeviceId.contains(ownAndroidId, ignoreCase = true)
+        ) return false
+
+        val p = change.payload
+        val shipmentNo = change.shipmentNo
+
+        val baleNo = change.recordPrimaryKey.ifBlank { p?.str("GPIL_BALE_NUMBER").orEmpty() }
+        if (baleNo.isBlank()) return false
+
+        val existing = dispatchDao.findDetail(shipmentNo, baleNo)
+
+        // a change of this phone is still waiting to upload -> it wins
+        if (existing != null && existing.syncStatus != GtdDispatchDetailEntity.SYNC_SUCCESS) {
+            return false
+        }
+
+        val batchNo = p?.str("BATCH_NO").orEmpty()
+            .ifBlank { dispatchDao.getHeader(shipmentNo)?.gtRefNo.orEmpty() }
+
+        // ---------- bale removed on another device ----------
+        if (change.changeType == CHANGE_DELETE) {
+            dispatchDao.deleteDetail(shipmentNo, baleNo)
+            if (batchNo.isNotBlank()) transferDao.deleteDetail(batchNo, baleNo)
+            stockDao.restoreBaleStatus(baleNo)
+            return true
+        }
+
+        if (p == null) return false
+
+        // ---------- insert / update ----------
+        val process = change.processName.ifBlank { p.str("ProcessType") }.uppercase()
+        val isGt = process == "GTD"
+
+        // a GTD bale needs the batch number to keep its transfer row
+        if (isGt && batchNo.isBlank()) return false
+
+        val marked = p.num("MARKED_WT")
+        val dispatchWeight = p.num("DISPATCH_WEIGHT")
+
+        val dispatch = GtdDispatchDetailEntity(
+            id = existing?.id ?: 0,
+            shipmentNo = shipmentNo,
+            detailId = p.str("DETAIL_ID"),
+            gpilBaleNumber = baleNo,
+            markedWeight = marked,
+            dispatchWeight = dispatchWeight,
+            fromSubinventoryCode = p.str("FROM_SUBINVENTORY_CODE"),
+            toSubinventoryCode = p.str("TO_SUBINVENTORY_CODE"),
+            grade = p.str("GRADE"),
+            createdBy = p.str("CREATED_BY"),
+            createdDate = p.str("CREATED_DATE"),
+            senderOrgnCode = p.str("SENDER_ORGN_CODE"),
+            receiverOrgnCode = p.str("RECEIVER_ORGN_CODE"),
+            price = existing?.price ?: "0",                       // price is not in the payload
+            tbLotNumber = p.str("TB_LOT"),
+            purchaseDate = p.str("PURCHASE_DATE"),
+            // the payload has no weighed flag: a weight different from the marked weight means weighed
+            dispatchWeighmentStatus = if (dispatchWeight != marked) "Y" else "N",
+            isGradeTransfer = isGt,
+            deviceId = p.str("DEVICE_ID")
+        )
+
+        dispatchDao.insertDetail(dispatch)
+        dispatchDao.findDetail(shipmentNo, baleNo)?.let {
+            dispatchDao.markDetailSynced(it.id, SYNCED_MESSAGE)
+        }
+
+        if (isGt) {
+            // GTD -> second table too
+            val existingTransfer = transferDao.findDetail(batchNo, baleNo)
+
+            val transfer = GtdTransferDetailEntity(
+                id = existingTransfer?.id ?: 0,
+                batchNo = batchNo,
+                detailId = p.str("GTDETAIL_ID"),
+                gpilBaleNumber = p.str("GTGPIL_BALE_NUMBER").ifBlank { baleNo },
+                issuedGrade = p.str("GTISSUED_GRADE"),
+                classificationGrade = p.str("GTCLASSIFICATION_GRADE"),
+                markedWt = p.num("GTMARKED_WT"),
+                weightBeforeClassify = p.num("GTWEIGHT_BEFORE_CLASSIFY"),
+                weightAfterClassify = p.num("GTWEIGHT_AFTER_CLASSIFICATION"),
+                fromSubinventoryCode = p.str("GTFROM_SUBINVENTORY_CODE"),
+                toSubinventoryCode = p.str("GTTO_SUBINVENTORY_CODE"),
+                createdBy = p.str("GTCREATED_BY"),
+                createdDate = p.str("GTCREATED_DATE").replace('T', ' '),
+                currOrgnCode = p.str("CURR_ORGN_CODE")
+            )
+
+            transferDao.insertDetail(transfer)
+            transferDao.findDetail(batchNo, baleNo)?.let {
+                transferDao.markDetailSynced(it.id, SYNCED_MESSAGE)
+            }
+
+        } else if (batchNo.isNotBlank()) {
+            // DISPATCH -> single table; drop an old transfer row if the bale was GTD before
+            transferDao.deleteDetail(batchNo, baleNo)
+        }
+
+        // the bale is now in process on another device
+        stockDao.updateBaleStatus(baleNo)
+
+        return true
+    }
 }
 
 // ---------- mappers ----------
+
+// ---------- return sync parsing ----------
+
+private data class GtdChange(
+    val changeId: Long,
+    val shipmentNo: String,
+    val processName: String,
+    val recordPrimaryKey: String,
+    val changeType: Int,
+    val originDeviceId: String,
+    val payload: JsonObject?
+)
+
+private fun parseChanges(raw: String): List<GtdChange> {
+
+    if (raw.isBlank()) return emptyList()
+
+    val data = JsonParser.parseString(raw).asJsonObject.getAsJsonArray("data")
+        ?: return emptyList()
+
+    return data.map { element ->
+        val o = element.asJsonObject
+
+        val payload = try {
+            o.str("payload").takeIf { it.isNotBlank() }
+                ?.let { JsonParser.parseString(it).asJsonObject }
+        } catch (_: Exception) {
+            null
+        }
+
+        GtdChange(
+            changeId = o.get("changeId")?.asLong ?: 0L,
+            shipmentNo = o.str("shipmentNo"),
+            processName = o.str("processName"),
+            recordPrimaryKey = o.str("recordPrimaryKey"),
+            changeType = o.get("changeType")?.asInt ?: 0,
+            originDeviceId = o.str("originDeviceId"),
+            payload = payload
+        )
+    }
+}
+
+private fun JsonObject.str(key: String): String {
+    val e = get(key)
+    return if (e == null || e.isJsonNull) "" else e.asString
+}
+
+private fun JsonObject.num(key: String): String = str(key).ifBlank { "0" }
 
 private fun GtdDispatchDetailEntity.toUploadRecord(
     transfer: GtdTransferDetailEntity?,

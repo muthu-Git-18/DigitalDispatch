@@ -213,6 +213,24 @@ class GtdViewModel(
             }
         }
     }
+
+    // ---------------------------------
+// RETURN SYNC
+// ---------------------------------
+
+    private var pullJob: Job? = null
+
+    fun pullChanges(
+        shipmentNo: String,
+        ownAndroidId: String,
+        onDone: (GtdResult<Int>) -> Unit = {}
+    ) {
+        if (pullJob?.isActive == true) return
+
+        pullJob = viewModelScope.launch {
+            onDone(repo.pullGtdChanges(shipmentNo, ownAndroidId))
+        }
+    }
 }
 
 // ---------------------------------

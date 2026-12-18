@@ -2,6 +2,7 @@ package com.united.digitaldispatch.sync
 
 import android.app.Application
 import android.content.Context
+import android.provider.Settings
 import com.united.digitaldispatch.Apiservice.network.ApiClient
 import com.united.digitaldispatch.Apiservice.repository.MasterDataRepository
 import com.united.digitaldispatch.Apiservice.repository.ReceiptRepository
@@ -11,6 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import com.united.digitaldispatch.Apiservice.repository.PswReceiptRepository
+import com.united.digitaldispatch.GTDispatch.repository.GtdRepository
+import com.united.digitaldispatch.GTDispatch.repository.GtdResult
 
 /**
  * Offline-first sync entry point (upload + return sync).
@@ -35,7 +38,7 @@ object SyncManager {
     @Volatile
     private var activeShipmentNo: String? = null
 
-    enum class SyncModule { DISPATCH, PSW, RECEIPT, PSW_RECEIPT }
+    enum class SyncModule { DISPATCH, PSW, RECEIPT, PSW_RECEIPT, GTD }
 
     @Volatile private var activeModule = SyncModule.DISPATCH
 
@@ -61,6 +64,7 @@ object SyncManager {
                         SyncModule.PSW -> pullPswChanges(app, it, source = "network-restored")
                         SyncModule.RECEIPT -> pullReceiptChanges(app, it, source = "network-restored")
                         SyncModule.PSW_RECEIPT -> pullPswReceiptChanges(app, it, source = "network-restored")
+                        SyncModule.GTD -> pullGtdChanges(app, it, source = "network-restored")
                     }
                 }
             }
@@ -354,4 +358,81 @@ object SyncManager {
             )
         }
     }
+    /** Same as pullChanges, for a GT shipment (the list is a live Room Flow, so no reload event is needed). */
+    fun pullGtdChanges(
+        context: Context,
+        shipmentNo: String,
+        hintChangeId: Long? = null,
+        source: String = "unknown"
+    ) {
+        android.util.Log.d(
+            "GtdPull",
+            "[$source] GTD pull requested: shipment=$shipmentNo hint=$hintChangeId"
+        )
+
+        if (NetworkMonitor.isHighQuality.value != true) {
+            android.util.Log.w("GtdPull", "[$source] GTD pull SKIPPED: network not good")
+            return
+        }
+
+        val appContext = context.applicationContext
+
+        scope.launch {
+            val db = AppDatabase.getInstance(appContext)
+
+            val repo = GtdRepository(
+                api = ApiClient.instance,
+                db = db,
+                dispatchDao = db.gtdDispatchDao(),
+                transferDao = db.gtdTransferDao(),
+                stockDao = db.stockDao(),
+                itemMasterDao = db.itemMasterDao()
+            )
+
+            val androidId = Settings.Secure.getString(
+                appContext.contentResolver,
+                Settings.Secure.ANDROID_ID
+            ).orEmpty()
+
+            val result = repo.pullGtdChanges(shipmentNo, androidId, hintChangeId)
+
+            val applied = (result as? GtdResult.Success)?.data ?: 0
+
+            android.util.Log.d(
+                "GtdPull",
+                "[$source] GTD pull finished: shipment=$shipmentNo applied=$applied result=$result"
+            )
+        }
+    }
+
+    fun onGtdShipmentCompleted(context: Context, shipmentNo: String) {
+        scope.launch {
+            try {
+                val db = AppDatabase.getInstance(context.applicationContext)
+
+                val repo = GtdRepository(
+                    api = ApiClient.instance,
+                    db = db,
+                    dispatchDao = db.gtdDispatchDao(),
+                    transferDao = db.gtdTransferDao(),
+                    stockDao = db.stockDao(),
+                    itemMasterDao = db.itemMasterDao()
+                )
+
+                // remove details, sync state and headers of this shipment
+                repo.removeGtdShipmentLocally(shipmentNo)
+
+                clearActiveShipment(shipmentNo, SyncModule.GTD)
+
+                // tell the open GT screen
+                SyncEvents.gtdShipmentCompleted.tryEmit(shipmentNo)
+
+                android.util.Log.d("GtdSignalR", "GTD shipment completed and removed locally: $shipmentNo")
+
+            } catch (e: Exception) {
+                android.util.Log.e("GtdSignalR", "GTD completion cleanup failed: $shipmentNo", e)
+            }
+        }
+    }
+
 }
