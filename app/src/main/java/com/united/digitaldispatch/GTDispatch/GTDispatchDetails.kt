@@ -500,6 +500,14 @@ class GTDispatchDetails : AppCompatActivity() {
         applyWeighmentMode()
 
         gtdViewModel.loadDetails(shipmentNo, batchNo)
+
+        // Open the selected bale from Grade Transfer View
+        val baleNo = intent.getStringExtra(EXTRA_BALE_NO).orEmpty()
+
+        if (baleNo.isNotBlank()) {
+            intent.removeExtra(EXTRA_BALE_NO)
+            openBaleForUpdate(baleNo)
+        }
     }
 
     private fun applyWeighmentMode() {

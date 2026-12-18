@@ -219,7 +219,13 @@
         android:background="@drawable/dashboard_card_background"
         android:elevation="8dp"
         android:orientation="vertical"
+        android:paddingStart="1dp"
+        android:paddingTop="1dp"
+        android:paddingEnd="1dp"
+        android:paddingBottom="3dp"
         android:clipChildren="true"
+        android:clipToOutline="true"
+        android:clipToPadding="true"
         app:layout_constraintTop_toBottomOf="@id/cardHeaderId"
         app:layout_constraintBottom_toTopOf="@id/statsRow1"
         app:layout_constraintStart_toStartOf="parent"
@@ -247,37 +253,58 @@
 
         </LinearLayout>
 
-        <!-- Header list -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rv_header"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
-
-        <!-- Item list (fills remaining space) -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rv_item"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:clipToPadding="false"
-            android:paddingBottom="4dp"
-            android:orientation="vertical"
-            app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+            android:clipChildren="true"
+            android:clipToPadding="true">
 
-        <!-- No data placeholder -->
-        <TextView
-            android:id="@+id/txt_no_data"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="No Data Found"
-            android:textColor="#85745E"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+            <HorizontalScrollView
+                android:id="@+id/hsv_table"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="true"
+                android:clipToPadding="true"
+                android:fillViewport="false"
+                android:scrollbars="horizontal">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical">
+                    <!--    Header row (stays on top, moves sideways with the table)    -->
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rv_header"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+                    <!--    Item rows (scroll up and down)    -->
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rv_item"
+                        android:layout_width="wrap_content"
+                        android:layout_height="0dp"
+                        android:layout_weight="1"
+                        android:clipToPadding="false"
+                        android:paddingBottom="4dp"
+                        android:scrollbars="vertical"
+                        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <TextView
+                android:id="@+id/txt_no_data"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:layout_marginTop="40dp"
+                android:text="No Data Found"
+                android:textColor="#85745E"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </FrameLayout>
+
 
     </LinearLayout>
 

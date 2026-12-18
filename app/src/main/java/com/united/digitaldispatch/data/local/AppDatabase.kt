@@ -13,7 +13,6 @@ import com.united.digitaldispatch.data.local.dao.DispatchHeaderDao
 import com.united.digitaldispatch.data.local.dao.DispatchSyncStateDao
 import com.united.digitaldispatch.data.local.dao.GTDDispatchDao
 import com.united.digitaldispatch.data.local.dao.GTDTransferDao
-import com.united.digitaldispatch.data.local.dao.GtdSyncStateDao
 import com.united.digitaldispatch.data.local.dao.ItemMasterDao
 import com.united.digitaldispatch.data.local.dao.OrganizationDao
 import com.united.digitaldispatch.data.local.dao.PswDispatchDetailDao
@@ -27,7 +26,6 @@ import com.united.digitaldispatch.data.local.entity.StockEntity
 import com.united.digitaldispatch.data.local.entity.TransporterEntity
 import com.united.digitaldispatch.data.local.entity.TruckMasterEntity
 import com.united.digitaldispatch.data.local.entity.UserMasterEntity
-import com.united.digitaldispatch.data.local.entity.GtdSyncState
 import com.united.digitaldispatch.data.local.dao.PswDispatchHeaderDao
 import com.united.digitaldispatch.data.local.dao.ReceiptDetailDao
 import com.united.digitaldispatch.data.local.dao.ReceiptHeaderDao
@@ -62,8 +60,7 @@ import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
                 GtdDispatchHeaderEntity::class,
                 GtdGradeTransferHeaderEntity::class,
                 GtdDispatchDetailEntity::class,
-                GtdTransferDetailEntity::class,
-                GtdSyncState::class
+                GtdTransferDetailEntity::class
                ],
     version = 4,
     exportSchema = false
@@ -86,8 +83,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun pswReceiptDetailDao(): PswReceiptDetailDao
     abstract fun gtdDispatchDao(): GTDDispatchDao
     abstract fun gtdTransferDao(): GTDTransferDao
-
-    abstract fun gtdSyncStateDao(): GtdSyncStateDao
 
     companion object {
         @Volatile

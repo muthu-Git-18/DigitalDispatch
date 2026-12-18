@@ -85,6 +85,15 @@ interface GTDTransferDao {
     )
 
     @Query("""
+    SELECT * FROM gtd_grade_transfer_header
+    WHERE batchNo = :batchNo
+    LIMIT 1
+""")
+    suspend fun getHeaderByBatchNo(
+        batchNo: String
+    ): GtdGradeTransferHeaderEntity?
+
+    @Query("""
     SELECT COUNT(*) FROM gtd_transfer_detail
     WHERE syncStatus = 'PENDING'
        OR (syncStatus = 'FAILED' AND attemptCount < :maxAttempts)

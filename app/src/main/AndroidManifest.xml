@@ -3,12 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-
 
     <application
         android:name=".DigitalDispatchApp"
@@ -21,6 +18,9 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.DigitalDispatch"
         android:usesCleartextTraffic="true">
+        <activity
+            android:name=".GTDispatch.GTGradeTransferView"
+            android:exported="false" />
         <activity
             android:name=".Stock.StockHeaderAdapter"
             android:exported="false" />
@@ -176,16 +176,14 @@
             android:name=".sync.DispatchSignalRService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-
         <service
             android:name=".sync.PswDispatchSignalRService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-
-        <service android:name=".sync.ReceiptSignalRService"
+        <service
+            android:name=".sync.ReceiptSignalRService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-
         <service
             android:name=".sync.PswReceiptSignalRService"
             android:exported="false"
