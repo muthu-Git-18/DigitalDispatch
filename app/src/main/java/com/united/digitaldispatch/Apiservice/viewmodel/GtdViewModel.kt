@@ -102,8 +102,19 @@ class GtdViewModel(
 
     fun loadHeader(shipmentNo: String) {
         viewModelScope.launch {
-            val h = repo.getHeader(shipmentNo)
-            _header.value = if (h != null) GtdHeaderState.Loaded(h) else GtdHeaderState.Missing
+            _header.value = GtdHeaderState.Loading
+
+            try {
+                val header = repo.getHeader(shipmentNo)
+
+                _header.value = if (header != null) {
+                    GtdHeaderState.Loaded(header)
+                } else {
+                    GtdHeaderState.Missing
+                }
+            } catch (e: Exception) {
+                _header.value = GtdHeaderState.Missing
+            }
         }
     }
 
@@ -125,6 +136,8 @@ class GtdViewModel(
 
     private val _transfers = MutableStateFlow<List<GtdTransferDetailEntity>>(emptyList())
     val transfers: StateFlow<List<GtdTransferDetailEntity>> = _transfers
+
+
 
     private var detailsJob: Job? = null
     private var transfersJob: Job? = null

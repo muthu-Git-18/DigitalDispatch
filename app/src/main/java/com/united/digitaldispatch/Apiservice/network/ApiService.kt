@@ -35,6 +35,8 @@ import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadRequest
 import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadResponse
 import com.united.digitaldispatch.GTDispatch.models.GtdHeaderListResponse
 import com.united.digitaldispatch.GTDispatch.models.GtdInsertRequest
+import com.united.digitaldispatch.GTDispatch.models.CompleteGTGradeTransferRequest
+import com.united.digitaldispatch.GTDispatch.models.CompleteGTGradeTransferResponse
 import com.united.digitaldispatch.GTDispatch.models.GtdInsertResponse
 import okhttp3.ResponseBody
 
@@ -245,5 +247,10 @@ interface ApiService {
         @Query("shipmentNo") shipmentNo: String,
         @Query("fromChangeId") fromChangeId: Long
     ): Response<ResponseBody>
+
+    @POST("api/GTD/complete-gtd-grade-transfer")
+    suspend fun completeGTGradeTransfer(
+        @Body request: CompleteGTGradeTransferRequest
+    ): Response<CompleteGTGradeTransferResponse>
 
 }

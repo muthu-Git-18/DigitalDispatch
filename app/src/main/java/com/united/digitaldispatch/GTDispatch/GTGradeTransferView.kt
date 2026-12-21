@@ -197,11 +197,8 @@ class GTGradeTransferView : AppCompatActivity() {
                 "Weight After" to transfer.weightAfterClassify,
                 "From Subinventory" to transfer.fromSubinventoryCode,
                 "To Subinventory" to transfer.toSubinventoryCode,
-                "Created By" to transfer.createdBy,
-                "Created Date" to transfer.createdDate,
                 "Sync Status" to transfer.syncStatus,
-                "Server Message" to (transfer.serverMessage ?: "N/A"),
-                "Attempt Count" to transfer.attemptCount.toString()
+                "Server Message" to (transfer.serverMessage ?: "N/A")
             ),
             highlight = mapOf("Sync Status" to statusColor)
         )
