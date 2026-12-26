@@ -153,16 +153,33 @@ object GtdHubConfig {
         get() = HUB_URL.isNotBlank()
 }
 
-/** GTD shipment completed on another device. */
+/** GTD DISPATCH completed (any device). Backend: _dispatchCompleteHub, group = shipmentNo. */
 object GtdCompleteHubConfig {
 
-    val HUB_URL: String = "$HUB_BASE_URL/gtdCompleteHub"       // TODO confirm hub path
+    // the same hub the Dispatch module already uses; confirm the MapHub path of _dispatchCompleteHub
+    val HUB_URL: String = "$HUB_BASE_URL/dispatchCompleteHub"
 
-    /** server -> app: a shipment was completed (object with ShipmentNo) */
-    const val EVENT_COMPLETED = "GTD_Completed"                // TODO confirm event name
+    /** server -> app: { ShipmentNo, MainShipmentNo, Result, IsSuccess, Status, Output, CompletedOn } */
+    const val EVENT_COMPLETED = "GTDDispatchCompleted"
 
-    const val METHOD_JOIN = "JoinShipmentGroup"                // TODO confirm
-    const val METHOD_LEAVE = "LeaveShipmentGroup"              // TODO confirm
+    const val METHOD_JOIN = "JoinShipmentGroup"
+    const val METHOD_LEAVE = "LeaveShipmentGroup"
+
+    val enabled: Boolean
+        get() = HUB_URL.isNotBlank()
+}
+
+/** GTD GRADE TRANSFER completed (any device). Backend: _completeHub, group = batchNo. */
+object GtdGradeTransferCompleteHubConfig {
+
+    val HUB_URL: String = "$HUB_BASE_URL/gtdCompleteHub"       // TODO confirm: MapHub path of _completeHub
+
+    /** server -> app: { BatchNo, MainBatchNo, Result, IsSuccess, Status, Output, CompletedOn } */
+    const val EVENT_COMPLETED = "GTDGradeTransferCompleted"
+
+    // the group name is the BATCH no
+    const val METHOD_JOIN = "JoinShipmentGroup"                // TODO confirm: join method name of that hub
+    const val METHOD_LEAVE = "LeaveShipmentGroup"              // TODO confirm: leave method name of that hub
 
     val enabled: Boolean
         get() = HUB_URL.isNotBlank()

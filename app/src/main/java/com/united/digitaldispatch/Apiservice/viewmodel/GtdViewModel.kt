@@ -142,18 +142,35 @@ class GtdViewModel(
     private var detailsJob: Job? = null
     private var transfersJob: Job? = null
 
+    private val _detailsLoaded = MutableStateFlow(false)
+    val detailsLoaded: StateFlow<Boolean> = _detailsLoaded
+
+    private var detailsEmitted = false
+    private var transfersEmitted = false
+
     fun loadDetails(shipmentNo: String, batchNo: String) {
         detailsJob?.cancel()
         transfersJob?.cancel()
 
+        detailsEmitted = false
+        transfersEmitted = false
+        _detailsLoaded.value = false
+
         detailsJob = viewModelScope.launch {
-            repo.observeDetails(shipmentNo).collect { _details.value = it }
+            repo.observeDetails(shipmentNo).collect {
+                _details.value = it
+                detailsEmitted = true
+                _detailsLoaded.value = detailsEmitted && transfersEmitted
+            }
         }
         transfersJob = viewModelScope.launch {
-            repo.observeTransfers(batchNo).collect { _transfers.value = it }
+            repo.observeTransfers(batchNo).collect {
+                _transfers.value = it
+                transfersEmitted = true
+                _detailsLoaded.value = detailsEmitted && transfersEmitted
+            }
         }
     }
-
     // ---------------------------------
     // DETAILS SCREEN : BALE CHECK
     // ---------------------------------
@@ -244,6 +261,62 @@ class GtdViewModel(
             onDone(repo.pullGtdChanges(shipmentNo, ownAndroidId))
         }
     }
+
+    // ---------------------------------
+// COMPLETE  (grade transfer first, then dispatch)
+// ---------------------------------
+
+    private val _gtCompleted = MutableStateFlow(false)
+    val gtCompleted: StateFlow<Boolean> = _gtCompleted
+
+    private var completionJob: Job? = null
+
+    fun loadCompletionState(shipmentNo: String) {
+        completionJob?.cancel()
+        completionJob = viewModelScope.launch {
+            repo.observeGradeTransferCompleted(shipmentNo).collect {
+                _gtCompleted.value = it == true
+            }
+        }
+    }
+
+    private val _completeGradeTransferState =
+        MutableStateFlow<GtdCompleteState>(GtdCompleteState.Idle)
+    val completeGradeTransferState: StateFlow<GtdCompleteState> = _completeGradeTransferState
+
+    fun completeGradeTransfer(shipmentNo: String, batchNo: String, totalBales: Int) {
+        viewModelScope.launch {
+            _completeGradeTransferState.value = GtdCompleteState.Loading
+            _completeGradeTransferState.value =
+                when (val r = repo.completeGradeTransfer(shipmentNo, batchNo, totalBales)) {
+                    is GtdResult.Success -> GtdCompleteState.Success(r.data, r.message)
+                    is GtdResult.Error -> GtdCompleteState.Error(r.message)
+                }
+        }
+    }
+
+    fun resetCompleteGradeTransferState() {
+        _completeGradeTransferState.value = GtdCompleteState.Idle
+    }
+
+    private val _completeDispatchState =
+        MutableStateFlow<GtdCompleteState>(GtdCompleteState.Idle)
+    val completeDispatchState: StateFlow<GtdCompleteState> = _completeDispatchState
+
+    fun completeDispatch(shipmentNo: String, totalBales: Int) {
+        viewModelScope.launch {
+            _completeDispatchState.value = GtdCompleteState.Loading
+            _completeDispatchState.value =
+                when (val r = repo.completeDispatch(shipmentNo, totalBales)) {
+                    is GtdResult.Success -> GtdCompleteState.Success(r.data, r.message)
+                    is GtdResult.Error -> GtdCompleteState.Error(r.message)
+                }
+        }
+    }
+
+    fun resetCompleteDispatchState() {
+        _completeDispatchState.value = GtdCompleteState.Idle
+    }
 }
 
 // ---------------------------------
@@ -268,4 +341,11 @@ sealed class GtdHeaderState {
     object Loading : GtdHeaderState()
     data class Loaded(val header: GtdDispatchHeaderEntity) : GtdHeaderState()
     object Missing : GtdHeaderState()
+}
+
+sealed class GtdCompleteState {
+    object Idle : GtdCompleteState()
+    object Loading : GtdCompleteState()
+    data class Success(val detail: String, val message: String) : GtdCompleteState()
+    data class Error(val message: String) : GtdCompleteState()
 }

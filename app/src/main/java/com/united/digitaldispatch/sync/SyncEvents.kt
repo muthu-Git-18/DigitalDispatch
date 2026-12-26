@@ -23,4 +23,7 @@ object SyncEvents {
 
     // GTD completion event
     val gtdShipmentCompleted = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    // GTD grade transfer completion event
+    val gtdGradeTransferCompleted = MutableSharedFlow<String>(extraBufferCapacity = 8)
 }

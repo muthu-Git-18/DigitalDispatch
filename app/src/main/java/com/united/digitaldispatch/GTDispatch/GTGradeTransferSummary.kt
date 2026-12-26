@@ -1,10 +1,12 @@
 package com.united.digitaldispatch.GTDispatch
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
@@ -18,15 +20,28 @@ import com.united.digitaldispatch.GTDispatch.Adaptor.GTGradeSummary
 import com.united.digitaldispatch.GTDispatch.Adaptor.GTSummaryAdapter
 import com.united.digitaldispatch.GTDispatch.Adaptor.GTSummaryHeaderAdapter
 import com.united.digitaldispatch.GTDispatch.repository.GtdRepository
+import com.united.digitaldispatch.GTDispatch.viewmodel.GtdCompleteState
 import com.united.digitaldispatch.GTDispatch.viewmodel.GtdHeaderState
 import com.united.digitaldispatch.GTDispatch.viewmodel.GtdViewModel
 import com.united.digitaldispatch.R
 import com.united.digitaldispatch.data.local.AppDatabase
+import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
+import com.united.digitaldispatch.sync.NetworkMonitor
+import com.united.digitaldispatch.sync.SyncEvents
+import com.united.digitaldispatch.sync.SyncManager
+import com.united.digitaldispatch.utils.AppAlertDialog
+import com.united.digitaldispatch.utils.AppLoader
+import com.united.digitaldispatch.utils.CompletionDialog
+import com.united.digitaldispatch.utils.CompletionStatus
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Step 1 of the GT completion: complete the GRADE TRANSFER of the batch.
+ * After it succeeds this screen closes and the GT Dispatch Summary shows "DISPATCH COMPLETE".
+ */
 class GTGradeTransferSummary : AppCompatActivity() {
 
     private val gtdViewModel: GtdViewModel by viewModels {
@@ -47,6 +62,11 @@ class GTGradeTransferSummary : AppCompatActivity() {
     private var shipmentNo = ""
     private var batchNo = ""
 
+    // true while WE are completing, so our own SignalR echo does not show "completed on another device"
+    private var completingHere = false
+
+    private val loader by lazy { AppLoader(this) }
+
     private lateinit var summaryAdapter: GTSummaryAdapter
     private lateinit var rvHeader: RecyclerView
     private lateinit var rvItem: RecyclerView
@@ -57,6 +77,7 @@ class GTGradeTransferSummary : AppCompatActivity() {
     private lateinit var txtTotalQty: TextView
     private lateinit var txtOrgCode: TextView
     private lateinit var txtDate: TextView
+    private lateinit var txtComplete: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +96,11 @@ class GTGradeTransferSummary : AppCompatActivity() {
         if (::txtDate.isInitialized) {
             updateCurrentDate()
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        loader.dismiss()
     }
 
     private fun getIntentData() {
@@ -104,6 +130,7 @@ class GTGradeTransferSummary : AppCompatActivity() {
         txtTotalGrade = findViewById(R.id.txt_tot_grade)
         txtTotalBales = findViewById(R.id.txt_tot_bales)
         txtTotalQty = findViewById(R.id.txt_tot_qty)
+        txtComplete = findViewById(R.id.txt_complete)
 
         // Hide the second stats row because these values are not calculated.
         findViewById<View>(R.id.statsRow2).visibility = View.GONE
@@ -138,10 +165,77 @@ class GTGradeTransferSummary : AppCompatActivity() {
                 finish()
             }
 
-        findViewById<TextView>(R.id.txt_complete).setOnClickListener {
-            // GT COMPLETE functionality will be added later.
+        txtComplete.setOnClickListener {
+            onCompleteClicked()
         }
     }
+
+    // -------------------------------------------------
+    // GT COMPLETE
+    // -------------------------------------------------
+
+    private fun onCompleteClicked() {
+
+        if (gtdViewModel.gtCompleted.value) {
+            toast("Grade transfer is already completed")
+            return
+        }
+
+        if (!gtdViewModel.detailsLoaded.value) {
+            toast("Data is loading, please wait")
+            return
+        }
+
+        val transferCount = gtdViewModel.transfers.value.size
+
+        if (transferCount == 0) {
+            showError("No Bales", "No grade transfer bales to complete")
+            return
+        }
+
+        // everything must be on the server before the grade transfer is completed
+        val pending = gtdViewModel.details.value
+            .count { it.syncStatus != GtdDispatchDetailEntity.SYNC_SUCCESS }
+
+        if (pending > 0) {
+            SyncManager.syncNow(applicationContext)
+            showError(
+                "Upload Pending",
+                "$pending bale(s) are still waiting to upload.\nUpload has been started, please try again in a moment."
+            )
+            return
+        }
+
+        if (NetworkMonitor.isHighQuality.value != true) {
+            showError(
+                "No Network",
+                "Internet is not available or too weak.\nPlease try again when the network is good."
+            )
+            return
+        }
+
+        AppAlertDialog(
+            activity = this,
+            title = "Complete Grade Transfer",
+            message = "Do you want to complete the grade transfer of $transferCount bales?\nThis action cannot be undone.",
+            type = AppAlertDialog.Type.WARNING,
+            positiveText = "Complete",
+            negativeText = "Cancel"
+        ) {
+            completingHere = true
+            gtdViewModel.completeGradeTransfer(shipmentNo, batchNo, transferCount)
+        }.show()
+    }
+
+    private fun applyCompletedState(completed: Boolean) {
+        txtComplete.text = if (completed) "GT COMPLETED" else "GT COMPLETE"
+        txtComplete.isEnabled = !completed
+        txtComplete.alpha = if (completed) 0.5f else 1f
+    }
+
+    // -------------------------------------------------
+    // OBSERVE
+    // -------------------------------------------------
 
     private fun observeData() {
 
@@ -149,11 +243,13 @@ class GTGradeTransferSummary : AppCompatActivity() {
             txtOrgCode.text = ""
             updateCurrentDate()
             showNoData()
+            txtComplete.isEnabled = false
             return
         }
 
         gtdViewModel.loadHeader(shipmentNo)
         gtdViewModel.loadDetails(shipmentNo, batchNo)
+        gtdViewModel.loadCompletionState(shipmentNo)
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -165,8 +261,7 @@ class GTGradeTransferSummary : AppCompatActivity() {
                         when (state) {
 
                             is GtdHeaderState.Loaded -> {
-                                txtOrgCode.text =
-                                    state.header.senderOrgnCode
+                                txtOrgCode.text = state.header.senderOrgnCode
                             }
 
                             is GtdHeaderState.Missing -> {
@@ -192,8 +287,7 @@ class GTGradeTransferSummary : AppCompatActivity() {
                                     grade = grade,
                                     bales = records.size,
                                     qty = records.sumOf {
-                                        it.weightAfterClassify.toDoubleOrNull()
-                                            ?: 0.0
+                                        it.weightAfterClassify.toDoubleOrNull() ?: 0.0
                                     }
                                 )
                             }
@@ -203,26 +297,110 @@ class GTGradeTransferSummary : AppCompatActivity() {
 
                         val hasData = summary.isNotEmpty()
 
-                        rvItem.visibility =
-                            if (hasData) View.VISIBLE else View.GONE
-
-                        txtNoData.visibility =
-                            if (hasData) View.GONE else View.VISIBLE
+                        rvItem.visibility = if (hasData) View.VISIBLE else View.GONE
+                        txtNoData.visibility = if (hasData) View.GONE else View.VISIBLE
 
                         txtTotalGrade.text = summary.size.toString()
                         txtTotalBales.text = transfers.size.toString()
 
-                        val totalQty = summary.sumOf { it.qty }
-
                         txtTotalQty.text = String.format(
                             Locale.US,
                             "%.2f",
-                            totalQty
+                            summary.sumOf { it.qty }
                         )
+                    }
+                }
+
+                // Already completed (here or on another device).
+                launch {
+                    gtdViewModel.gtCompleted.collect { applyCompletedState(it) }
+                }
+
+                // Result of the GT complete API.
+                launch {
+                    gtdViewModel.completeGradeTransferState.collect { state ->
+
+                        when (state) {
+
+                            is GtdCompleteState.Idle -> {
+                            }
+
+                            is GtdCompleteState.Loading -> {
+                                loader.show("Completing Grade Transfer")
+                            }
+
+                            is GtdCompleteState.Success -> {
+                                loader.dismiss()
+                                gtdViewModel.resetCompleteGradeTransferState()
+
+                                // back to the GT Dispatch Summary, its button is now "DISPATCH COMPLETE"
+                                CompletionDialog(
+                                    activity = this@GTGradeTransferSummary,
+                                    title = "Grade Transfer Completed!",
+                                    message = state.message.ifBlank {
+                                        "Grade transfer completed successfully."
+                                    },
+                                    detail = batchNo,
+                                    buttonText = "Next",
+                                    status = CompletionStatus.SUCCESS
+                                ) { finish() }.show()
+                            }
+
+                            is GtdCompleteState.Error -> {
+                                completingHere = false
+                                loader.dismiss()
+                                gtdViewModel.resetCompleteGradeTransferState()
+
+                                CompletionDialog(
+                                    activity = this@GTGradeTransferSummary,
+                                    title = "Unable to Complete!",
+                                    message = state.message,
+                                    detail = batchNo,
+                                    buttonText = "OK",
+                                    status = CompletionStatus.ERROR
+                                ).show()
+                            }
+                        }
+                    }
+                }
+
+                // Grade transfer completed on ANOTHER device.
+                launch {
+                    SyncEvents.gtdGradeTransferCompleted.collect { completed ->
+                        if (completed == shipmentNo && !completingHere && !isFinishing) {
+                            CompletionDialog(
+                                activity = this@GTGradeTransferSummary,
+                                title = "Grade Transfer Completed",
+                                message = "The grade transfer of this shipment was completed on another device.",
+                                detail = batchNo
+                            ) { finish() }.show()
+                        }
+                    }
+                }
+
+                // Whole shipment completed on ANOTHER device.
+                launch {
+                    SyncEvents.gtdShipmentCompleted.collect { completed ->
+                        if (completed == shipmentNo && !completingHere && !isFinishing) {
+                            CompletionDialog(
+                                activity = this@GTGradeTransferSummary,
+                                title = "Shipment Completed",
+                                message = "This shipment was completed on another device.",
+                                detail = completed
+                            ) { goBackToGtdList() }.show()
+                        }
                     }
                 }
             }
         }
+    }
+
+    private fun goBackToGtdList() {
+        startActivity(
+            Intent(this, GtdDispatch::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        finish()
     }
 
     private fun showNoData() {
@@ -235,5 +413,19 @@ class GTGradeTransferSummary : AppCompatActivity() {
         txtTotalGrade.text = "0"
         txtTotalBales.text = "0"
         txtTotalQty.text = "0.00"
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showError(title: String, message: String, onOk: () -> Unit = {}) {
+        AppAlertDialog(
+            activity = this,
+            title = title,
+            message = message
+        ) {
+            onOk()
+        }.show()
     }
 }

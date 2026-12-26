@@ -19,7 +19,10 @@ import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadRequest
 import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadRecord
 import com.united.digitaldispatch.GTDispatch.models.GtdDetailsUploadResponse
 import com.united.digitaldispatch.Dispatch.models.UploadSummary
+import com.united.digitaldispatch.GTDispatch.models.CompleteGTGradeTransferRequest
+import com.united.digitaldispatch.GTDispatch.models.CompleteGtdDispatchRequest
 import com.united.digitaldispatch.data.local.dao.GTDTransferDao
+import com.united.digitaldispatch.data.local.entity.GtdCompletionStateEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdGradeTransferHeaderEntity
@@ -568,6 +571,7 @@ class GtdRepository(
 
 
     /** Shipment completed on another device: remove everything of it from this phone. */
+    /** Shipment completed: remove everything of it from this phone. */
     suspend fun removeGtdShipmentLocally(shipmentNo: String) {
         db.withTransaction {
             val batchNo = dispatchDao.getHeader(shipmentNo)?.gtRefNo.orEmpty()
@@ -576,6 +580,7 @@ class GtdRepository(
             if (batchNo.isNotBlank()) transferDao.deleteDetailsOfBatch(batchNo)
 
             dispatchDao.deleteSyncState(shipmentNo)
+            dispatchDao.deleteCompletionState(shipmentNo)
             dispatchDao.deleteHeader(shipmentNo)
             transferDao.deleteHeaderByShipment(shipmentNo)
         }
@@ -689,7 +694,116 @@ class GtdRepository(
 
         return true
     }
+
+
+    // =====================================================
+// COMPLETE  (1. grade transfer, 2. dispatch)
+// =====================================================
+
+    fun observeGradeTransferCompleted(shipmentNo: String) =
+        dispatchDao.observeGradeTransferCompleted(shipmentNo)
+
+    /** Step 1. On success the shipment is marked "grade transfer completed" on this phone. */
+    suspend fun completeGradeTransfer(
+        shipmentNo: String,
+        batchNo: String,
+        totalBales: Int
+    ): GtdResult<String> {
+        return try {
+            val res = api.completeGTGradeTransfer(
+                CompleteGTGradeTransferRequest(batchNo = batchNo, totalBales = totalBales)
+            )
+            val body = res.body()
+
+            when {
+                !res.isSuccessful ->
+                    GtdResult.Error(errorText(res.code(), res.errorBody()?.string()))
+
+                body == null ->
+                    GtdResult.Error("Empty response from server")
+
+                !body.statusCode.equals("SUCCESS", ignoreCase = true) ->
+                    GtdResult.Error(body.message ?: "Grade transfer not completed")
+
+                else -> {
+                    dispatchDao.saveCompletionState(GtdCompletionStateEntity(shipmentNo, true))
+                    GtdResult.Success(shipmentNo, body.message.orEmpty())
+                }
+            }
+        } catch (e: IOException) {
+            GtdResult.Error("No network connection")
+        } catch (e: Exception) {
+            GtdResult.Error(e.message ?: "Something went wrong")
+        }
+    }
+
+    /** Step 2. On success the shipment is removed from this phone. Returns the main shipment no. */
+    suspend fun completeDispatch(shipmentNo: String, totalBales: Int): GtdResult<String> {
+        return try {
+            val res = api.completeGtdDispatch(
+                CompleteGtdDispatchRequest(
+                    shipmentNo = shipmentNo,
+                    totalBales = totalBales.toString()
+                )
+            )
+            val body = res.body()
+
+            when {
+                !res.isSuccessful ->
+                    GtdResult.Error(errorText(res.code(), res.errorBody()?.string()))
+
+                body == null ->
+                    GtdResult.Error("Empty response from server")
+
+                else -> {
+                    // trust data.isSuccess when it is there, otherwise the status code
+                    val success = body.data?.isSuccess
+                        ?: body.statusCode.equals("SUCCESS", ignoreCase = true)
+
+                    if (!success) {
+                        GtdResult.Error(
+                            body.data?.output?.takeIf { it.isNotBlank() }
+                                ?: body.message
+                                ?: "Dispatch not completed"
+                        )
+                    } else {
+                        removeGtdShipmentLocally(shipmentNo)
+
+                        GtdResult.Success(
+                            body.data?.mainShipmentNo?.takeIf { it.isNotBlank() } ?: shipmentNo,
+                            body.message.orEmpty()
+                        )
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            GtdResult.Error("No network connection")
+        } catch (e: Exception) {
+            GtdResult.Error(e.message ?: "Something went wrong")
+        }
+    }
+
+    /**
+     * Grade transfer completed on another device (SignalR).
+     * The event may carry the shipment no or only the batch no. Returns the shipment no.
+     */
+    suspend fun markGradeTransferCompletedLocally(shipmentNo: String, batchNo: String): String? {
+
+        val resolved = shipmentNo.ifBlank {
+            dispatchDao.getHeaderByBatch(batchNo)?.shipmentNo.orEmpty()
+        }
+
+        if (resolved.isBlank()) return null
+
+        dispatchDao.saveCompletionState(GtdCompletionStateEntity(resolved, true))
+        return resolved
+    }
 }
+
+
+
+
+
 
 // ---------- mappers ----------
 

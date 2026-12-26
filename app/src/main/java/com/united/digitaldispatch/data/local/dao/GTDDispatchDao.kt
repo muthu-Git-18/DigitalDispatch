@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import com.united.digitaldispatch.data.local.entity.GtdCompletionStateEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdSyncStateEntity
@@ -113,4 +114,17 @@ interface GTDDispatchDao {
 
     @Query("DELETE FROM gtd_sync_state WHERE shipmentNo = :shipmentNo")
     suspend fun deleteSyncState(shipmentNo: String)
+
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveCompletionState(state: GtdCompletionStateEntity)
+
+    @Query("SELECT gradeTransferCompleted FROM gtd_completion_state WHERE shipmentNo = :shipmentNo")
+    fun observeGradeTransferCompleted(shipmentNo: String): Flow<Boolean?>
+
+    @Query("DELETE FROM gtd_completion_state WHERE shipmentNo = :shipmentNo")
+    suspend fun deleteCompletionState(shipmentNo: String)
+
+    @Query("SELECT * FROM gtd_dispatch_header WHERE gtRefNo = :batchNo LIMIT 1")
+    suspend fun getHeaderByBatch(batchNo: String): GtdDispatchHeaderEntity?
 }

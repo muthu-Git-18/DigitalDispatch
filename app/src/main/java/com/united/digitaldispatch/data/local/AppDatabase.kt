@@ -35,6 +35,7 @@ import com.united.digitaldispatch.data.local.entity.PswDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.ReceiptDetailEntity
 import com.united.digitaldispatch.data.local.entity.ReceiptHeaderEntity
 import com.united.digitaldispatch.data.local.dao.PswReceiptDetailDao
+import com.united.digitaldispatch.data.local.entity.GtdCompletionStateEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchDetailEntity
 import com.united.digitaldispatch.data.local.entity.GtdDispatchHeaderEntity
 import com.united.digitaldispatch.data.local.entity.GtdGradeTransferHeaderEntity
@@ -62,8 +63,8 @@ import com.united.digitaldispatch.data.local.entity.PswReceiptDetailEntity
                 GtdGradeTransferHeaderEntity::class,
                 GtdDispatchDetailEntity::class,
                 GtdTransferDetailEntity::class,
-                GtdSyncStateEntity::class
-
+                GtdSyncStateEntity::class ,
+                GtdCompletionStateEntity::class
                ],
     version = 4,
     exportSchema = false

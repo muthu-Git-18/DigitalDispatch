@@ -200,6 +200,7 @@ class GTDispatchDetails : AppCompatActivity() {
 
         GtdSignalRService.start(this, shipmentNo)
         observeCompletion()
+        gtdViewModel.loadCompletionState(shipmentNo)
     }
 
     override fun onStart() {
@@ -837,6 +838,14 @@ class GTDispatchDetails : AppCompatActivity() {
 
     private fun onSaveClicked() {
 
+        if (gtdViewModel.gtCompleted.value && (chkGtd.isChecked || existingTransfer != null)) {
+            showError(
+                "Grade Transfer Completed",
+                "The grade transfer of this shipment is already completed.\nGrade transfer bales can no longer be added or changed."
+            )
+            return
+        }
+
         val bale = edtBaleNo.text.toString().trim()
 
         if (bale.isEmpty()) {
@@ -1020,7 +1029,7 @@ class GTDispatchDetails : AppCompatActivity() {
                 classificationGrade = newGrade,
                 markedWt = marked,
                 weightBeforeClassify = marked,
-                weightAfterClassify = marked,
+                weightAfterClassify = if (weighing) weightText else marked,
                 fromSubinventoryCode = fromSub,
                 toSubinventoryCode = toSub,
                 createdBy = userId,
@@ -1079,6 +1088,15 @@ class GTDispatchDetails : AppCompatActivity() {
 
         if (existing == null) {
             showError("Bale Not Available", "Bale Not Available")
+            return
+        }
+
+        // grade transfer already completed -> a grade transfer bale cannot be deleted any more
+        if (gtdViewModel.gtCompleted.value && existing.isGradeTransfer) {
+            showError(
+                "Grade Transfer Completed",
+                "The grade transfer of this shipment is already completed.\nThis bale can no longer be deleted."
+            )
             return
         }
 

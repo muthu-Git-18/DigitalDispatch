@@ -435,4 +435,35 @@ object SyncManager {
         }
     }
 
+    /** Grade transfer completed (on any device): remember it locally and tell the open screens. */
+    fun onGtdGradeTransferCompleted(context: Context, shipmentNo: String?, batchNo: String?) {
+        scope.launch {
+            try {
+                val db = AppDatabase.getInstance(context.applicationContext)
+
+                val repo = GtdRepository(
+                    api = ApiClient.instance,
+                    db = db,
+                    dispatchDao = db.gtdDispatchDao(),
+                    transferDao = db.gtdTransferDao(),
+                    stockDao = db.stockDao(),
+                    itemMasterDao = db.itemMasterDao()
+                )
+
+                val resolved = repo.markGradeTransferCompletedLocally(
+                    shipmentNo.orEmpty(),
+                    batchNo.orEmpty()
+                )
+
+                if (resolved != null) {
+                    SyncEvents.gtdGradeTransferCompleted.tryEmit(resolved)
+                    android.util.Log.d("GtdSignalR", "GT grade transfer completed: $resolved")
+                }
+
+            } catch (e: Exception) {
+                android.util.Log.e("GtdSignalR", "GT grade transfer completion handling failed", e)
+            }
+        }
+    }
+
 }

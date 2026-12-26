@@ -20,6 +20,7 @@ import com.google.gson.JsonElement
 import com.microsoft.signalr.HubConnection
 import com.microsoft.signalr.HubConnectionBuilder
 import com.microsoft.signalr.HubConnectionState
+import com.united.digitaldispatch.data.local.AppDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,17 +30,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Live "return sync" for GT Dispatch through SignalR (two hubs).
+ * Live "return sync" for GT Dispatch through SignalR (three hubs).
  *
- *  gtdHub          -> "GTD_Updated"   : bales changed on another device -> pull changes
- *  gtdCompleteHub  -> "GTD_Completed" : shipment completed on another device
- *                                       -> delete it locally + tell the open screen
+ *  gtdHub              -> "GTDUpdated"                : bales changed on another device -> pull changes
+ *  dispatch complete   -> "GTDDispatchCompleted"      : dispatch completed on another device
+ *                                                       (group = shipment no) -> delete shipment locally
+ *  grade transfer      -> "GTDGradeTransferCompleted" : grade transfer completed on another device
+ *                                                       (group = BATCH no) -> remember it locally
  *
- * Runs only while a GT shipment is open on the Details / Summary screens:
- *   start(ctx, shipmentNo) -> connect both hubs, join the group of that shipment,
- *                             download the changes once
- *   stop(ctx, shipmentNo)  -> leave the groups and disconnect
- *                             (ignored if the service already moved to another shipment)
+ * Runs only while a GT shipment is open on the Details / Summary screens.
  */
 class GtdSignalRService : Service() {
 
@@ -85,20 +84,27 @@ class GtdSignalRService : Service() {
     // bale hub
     private var hubConnection: HubConnection? = null
 
-    // completion hub
+    // dispatch complete hub (group = shipment no)
     private var completeHub: HubConnection? = null
+
+    // grade transfer complete hub (group = batch no)
+    private var gtCompleteHub: HubConnection? = null
 
     private lateinit var notificationManager: NotificationManager
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var currentShipmentNo: String? = null
+    private var currentBatchNo: String? = null
+
     private var joinedShipmentNo: String? = null
     private var joinedCompleteShipmentNo: String? = null
+    private var joinedGtCompleteBatchNo: String? = null
 
     private var reconnectJob: Job? = null
 
     @Volatile private var isConnecting = false
     @Volatile private var isConnectingComplete = false
+    @Volatile private var isConnectingGtComplete = false
     @Volatile private var isStopping = false
     @Volatile private var reconnectAttempt = 0
 
@@ -132,14 +138,19 @@ class GtdSignalRService : Service() {
 
             val old = joinedShipmentNo
             val oldComplete = joinedCompleteShipmentNo
+            val oldGt = joinedGtCompleteBatchNo
 
             currentShipmentNo = shipmentNo
+            currentBatchNo = null
             joinedShipmentNo = null
             joinedCompleteShipmentNo = null
+            joinedGtCompleteBatchNo = null
 
             if (old != null) leaveGroup(old)
             if (oldComplete != null) leaveCompleteGroup(oldComplete)
+            if (oldGt != null) leaveGtCompleteGroup(oldGt)
 
+            // bale hub
             if (hubConnection?.connectionState == HubConnectionState.CONNECTED) {
                 joinGroup(shipmentNo)
                 SyncManager.pullGtdChanges(applicationContext, shipmentNo, source = "service-switch")
@@ -147,15 +158,20 @@ class GtdSignalRService : Service() {
                 connect()
             }
 
+            // dispatch complete hub
             if (completeHub?.connectionState == HubConnectionState.CONNECTED) {
                 joinCompleteGroup(shipmentNo)
             } else {
                 startCompleteHub()
             }
 
+            // grade transfer complete hub (needs the batch no of this shipment)
+            resolveBatchAndStartGtHub(shipmentNo)
+
         } else {
             if (hubConnection == null) connect()
             if (completeHub == null) startCompleteHub()
+            if (gtCompleteHub == null) startGtCompleteHub()
         }
 
         // tied to the open screen -> do not restart on its own
@@ -271,7 +287,7 @@ class GtdSignalRService : Service() {
     }
 
     // ================================================
-    //  COMPLETION HUB  (gtdCompleteHub)
+    //  DISPATCH COMPLETE HUB  ("GTDDispatchCompleted", group = shipment no)
     // ================================================
     private fun startCompleteHub() {
 
@@ -287,23 +303,23 @@ class GtdSignalRService : Service() {
         hub.keepAliveInterval = 10_000L
         hub.serverTimeout = 30_000L
 
-        // the server sends an OBJECT { ShipmentNo, ... }, not a string
+        // the server sends an OBJECT { ShipmentNo, MainShipmentNo, ... }, not a string
         hub.on(
             GtdCompleteHubConfig.EVENT_COMPLETED,
             { raw: JsonElement ->
 
-                Log.d(TAG, "Completed RAW: $raw")
+                Log.d(TAG, "Dispatch completed RAW: $raw")
 
                 val completed = try {
                     raw.asJsonObject.entrySet()
                         .firstOrNull { it.key.equals("shipmentNo", ignoreCase = true) }
                         ?.value?.asString?.trim()
                 } catch (e: Exception) {
-                    Log.e(TAG, "Completed payload could not be read", e)
+                    Log.e(TAG, "Dispatch completed payload could not be read", e)
                     null
                 }
 
-                Log.d(TAG, "Completed signal: shipment=$completed current=$currentShipmentNo")
+                Log.d(TAG, "Dispatch completed signal: shipment=$completed current=$currentShipmentNo")
 
                 if (!completed.isNullOrEmpty() && completed == currentShipmentNo?.trim()) {
                     SyncManager.onGtdShipmentCompleted(applicationContext, completed)
@@ -377,6 +393,163 @@ class GtdSignalRService : Service() {
         }
     }
 
+    // ================================================
+    //  GRADE TRANSFER COMPLETE HUB  ("GTDGradeTransferCompleted", group = BATCH no)
+    // ================================================
+
+    /** The group of this hub is the batch no, so read it from the local header first. */
+    private fun resolveBatchAndStartGtHub(shipmentNo: String) {
+
+        scope.launch {
+
+            val batchNo = try {
+                AppDatabase.getInstance(applicationContext)
+                    .gtdDispatchDao()
+                    .getHeader(shipmentNo)
+                    ?.gtRefNo
+                    .orEmpty()
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not read the batch no of $shipmentNo", e)
+                ""
+            }
+
+            if (batchNo.isBlank()) {
+                Log.w(TAG, "No batch no found for $shipmentNo, grade transfer hub not started")
+                return@launch
+            }
+
+            // the service may have moved to another shipment while we were reading
+            if (shipmentNo != currentShipmentNo) return@launch
+
+            currentBatchNo = batchNo
+
+            if (gtCompleteHub?.connectionState == HubConnectionState.CONNECTED) {
+                joinGtCompleteGroup(batchNo)
+            } else {
+                startGtCompleteHub()
+            }
+        }
+    }
+
+    private fun startGtCompleteHub() {
+
+        if (isStopping || isConnectingGtComplete || gtCompleteHub != null) return
+        if (!GtdGradeTransferCompleteHubConfig.enabled) return
+
+        // nothing to join without the batch no
+        if (currentBatchNo.isNullOrBlank()) {
+            currentShipmentNo?.let { resolveBatchAndStartGtHub(it) }
+            return
+        }
+
+        isConnectingGtComplete = true
+
+        val hub = HubConnectionBuilder
+            .create(GtdGradeTransferCompleteHubConfig.HUB_URL)
+            .build()
+
+        hub.keepAliveInterval = 10_000L
+        hub.serverTimeout = 30_000L
+
+        // the server sends an OBJECT { BatchNo, MainBatchNo, ... }
+        hub.on(
+            GtdGradeTransferCompleteHubConfig.EVENT_COMPLETED,
+            { raw: JsonElement ->
+
+                Log.d(TAG, "GT completed RAW: $raw")
+
+                val completedBatch = try {
+                    raw.asJsonObject.entrySet()
+                        .firstOrNull { it.key.equals("batchNo", ignoreCase = true) }
+                        ?.value?.takeIf { !it.isJsonNull }?.asString?.trim()
+                } catch (e: Exception) {
+                    Log.e(TAG, "GT completed payload could not be read", e)
+                    null
+                }
+
+                val shipment = currentShipmentNo
+
+                Log.d(TAG, "GT completed signal: batch=$completedBatch current=$currentBatchNo")
+
+                if (!completedBatch.isNullOrEmpty() &&
+                    completedBatch == currentBatchNo?.trim() &&
+                    !shipment.isNullOrBlank()
+                ) {
+                    SyncManager.onGtdGradeTransferCompleted(
+                        applicationContext,
+                        shipment,
+                        completedBatch
+                    )
+                }
+            },
+            JsonElement::class.java
+        )
+
+        hub.onClosed { error ->
+            if (gtCompleteHub !== hub) return@onClosed
+
+            Log.w(TAG, "GT complete hub closed", error)
+
+            gtCompleteHub = null
+            joinedGtCompleteBatchNo = null
+            isConnectingGtComplete = false
+
+            if (!isStopping) scheduleReconnect()
+        }
+
+        gtCompleteHub = hub
+
+        scope.launch {
+            try {
+                hub.start().blockingAwait()
+
+                if (gtCompleteHub !== hub || isStopping) {
+                    try { hub.stop() } catch (_: Exception) {}
+                    return@launch
+                }
+
+                isConnectingGtComplete = false
+
+                currentBatchNo?.let { joinGtCompleteGroup(it) }
+
+            } catch (e: Exception) {
+                Log.e(TAG, "GT complete hub connect failed", e)
+
+                if (gtCompleteHub === hub) gtCompleteHub = null
+                isConnectingGtComplete = false
+
+                if (!isStopping) scheduleReconnect()
+            }
+        }
+    }
+
+    private fun joinGtCompleteGroup(batchNo: String) {
+        try {
+            gtCompleteHub
+                ?.invoke(GtdGradeTransferCompleteHubConfig.METHOD_JOIN, batchNo)
+                ?.subscribe(
+                    {
+                        joinedGtCompleteBatchNo = batchNo
+                        Log.d(TAG, "Joined GT complete group $batchNo")
+                    },
+                    { error ->
+                        Log.e(TAG, "GT complete join rejected by server for $batchNo", error)
+                    }
+                )
+        } catch (e: Exception) {
+            Log.e(TAG, "GT complete join failed", e)
+        }
+    }
+
+    private fun leaveGtCompleteGroup(batchNo: String) {
+        try {
+            gtCompleteHub?.send(GtdGradeTransferCompleteHubConfig.METHOD_LEAVE, batchNo)
+            Log.d(TAG, "Left GT complete group $batchNo")
+        } catch (e: Exception) {
+            Log.e(TAG, "GT complete leave failed", e)
+        }
+    }
+
     // ------------------------------------------------
     private fun scheduleReconnect() {
 
@@ -396,6 +569,7 @@ class GtdSignalRService : Service() {
             // bring back whichever hub is missing
             if (hubConnection == null) connect()
             if (completeHub == null) startCompleteHub()
+            if (gtCompleteHub == null) startGtCompleteHub()
         }
     }
 
@@ -410,10 +584,11 @@ class GtdSignalRService : Service() {
         val callback = object : ConnectivityManager.NetworkCallback() {
 
             override fun onAvailable(network: Network) {
-                if (hubConnection == null || completeHub == null) {
+                if (hubConnection == null || completeHub == null || gtCompleteHub == null) {
                     reconnectAttempt = 0
                     if (hubConnection == null) connect()
                     if (completeHub == null) startCompleteHub()
+                    if (gtCompleteHub == null) startGtCompleteHub()
                 }
             }
 
@@ -436,6 +611,7 @@ class GtdSignalRService : Service() {
             leaveGroup(it)
             leaveCompleteGroup(it)
         }
+        currentBatchNo?.let { leaveGtCompleteGroup(it) }
 
         try {
             networkCallback?.let {
@@ -447,9 +623,11 @@ class GtdSignalRService : Service() {
 
         try { hubConnection?.stop() } catch (_: Exception) {}
         try { completeHub?.stop() } catch (_: Exception) {}
+        try { gtCompleteHub?.stop() } catch (_: Exception) {}
 
         hubConnection = null
         completeHub = null
+        gtCompleteHub = null
         scope.cancel()
 
         super.onDestroy()
